@@ -21,7 +21,7 @@ def render_files(values: dict[str, str]) -> dict[str, str]:
         "DELTA_ENV=prod\nPRODUCTION_WRITES_FORBIDDEN=true\nHMT_PRIVATE_READ_ONLY=true\n"
     )
     api = common + (
-        f"HMT_API_OPERATOR_PASSWORD_HASH={values['operator_hash']}\n"
+        f"HMT_API_OPERATOR_PASSWORD_HASH='{values['operator_hash']}'\n"
         "HMT_API_ALLOWED_ORIGIN=https://crypto.helpmetrade.club\n"
         "HMT_API_COOKIE_SECURE=true\nHMT_API_ALLOW_INSECURE_LOOPBACK=false\n"
         "HMT_API_DATABASE_CONTROL_ENABLED=true\nHMT_API_EMBED_PAPER_WORKER=false\n"
@@ -138,6 +138,12 @@ def main() -> int:
             "secret_key": _hidden("Supabase server secret key (hidden): "),
             "tls_email": _hidden("TLS contact email (hidden): "),
         }
+        if (
+            not values["operator_hash"].startswith("$argon2id$")
+            or "'" in values["operator_hash"]
+            or not 32 <= len(values["operator_hash"]) <= 1024
+        ):
+            raise ValueError
         runtime = urlsplit(values["runtime_url"].replace("postgresql+asyncpg", "postgresql", 1))
         migration = urlsplit(values["migration_url"].replace("postgresql+asyncpg", "postgresql", 1))
         project_host = urlsplit(values["supabase_url"]).hostname

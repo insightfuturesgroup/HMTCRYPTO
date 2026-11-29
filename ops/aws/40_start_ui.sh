@@ -50,11 +50,15 @@ for service in api worker private-worker; do
   "${compose[@]}" up -d --no-deps --no-build "$service"
 done
 for _ in {1..30}; do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/api/v1/health/live || true)
-  [[ "$code" == '200' ]] && break
+  [[ "$("${compose[@]}" ps --format json api | grep -c healthy || true)" -gt 0 ]] && break
   sleep 2
 done
-[[ "$code" == '200' ]] || { echo 'STOP: API health did not reach 200'; exit 1; }
+"${compose[@]}" ps --format json api | grep -q healthy \
+  || { echo 'STOP: API container did not become healthy'; exit 1; }
+code=$("${compose[@]}" exec -T api python -c \
+  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3).status)" \
+  2>/dev/null || true)
+[[ "$code" == '200' ]] || { echo 'STOP: API internal liveness did not return 200'; exit 1; }
 "${compose[@]}" up -d --no-deps --no-build ui
 "${compose[@]}" up -d --no-deps --no-build caddy
 echo 'PASS: redis; api/worker/private-worker; ui/caddy started in order'

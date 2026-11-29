@@ -6,11 +6,12 @@ from ops.aws.install_config import render_files
 
 
 def test_rendered_fake_config_is_locked_and_has_no_delta_credentials() -> None:
+    operator_hash = "$" + "argon2id$v=19$m=65536,t=3,p=4$fake$fake"
     files = render_files(
         {
             "runtime_url": "postgresql+asyncpg://" + "runtime:fake@pooler:5432/postgres",
             "migration_url": "postgresql+asyncpg://" + "owner:fake@direct:5432/postgres",
-            "operator_hash": "fake-hash",
+            "operator_hash": operator_hash,
             "supabase_url": "https://fixture.supabase.co",
             "publishable_key": "fake-publishable",
             "secret_key": "fake-server-key",
@@ -21,6 +22,8 @@ def test_rendered_fake_config_is_locked_and_has_no_delta_credentials() -> None:
     assert "PRODUCTION_WRITES_FORBIDDEN=true" in joined
     assert "HMT_LIVE_ORDER_DISPATCH_ENABLED=false" in joined
     assert "HMT_LIVE_ORDER_QUALIFICATION_SHA256=\n" in joined
+    assert f"HMT_API_OPERATOR_PASSWORD_HASH='{operator_hash}'" in joined
+    assert f"HMT_API_OPERATOR_PASSWORD_HASH={operator_hash}" not in joined
     assert "DELTA_API_KEY" not in joined
     assert "DELTA_API_SECRET" not in joined
 

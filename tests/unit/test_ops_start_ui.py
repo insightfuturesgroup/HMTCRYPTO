@@ -15,4 +15,7 @@ def test_start_script_has_order_and_no_migration() -> None:
     assert "--no-deps --no-build ui" in source
     assert "--no-deps --no-build caddy" in source
     assert "up -d --no-deps --no-build migrate" not in source
+    assert "exec -T api python -c" in source
+    assert "API container did not become healthy" in source
+    assert "curl -sS" not in source
     assert "--stop" in source
