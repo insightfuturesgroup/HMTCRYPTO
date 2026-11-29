@@ -7,7 +7,10 @@ def test_start_script_has_order_and_no_migration() -> None:
     source = Path("ops/aws/40_start_ui.sh").read_text()
     assert "tools/ec2_release_preflight.py" in source
     assert "--config /etc/hmt" in source
-    assert "/run/hmt" not in source
+    assert "/run/hmt/" not in source
+    assert "install -o root -g root -m 0444" in source
+    assert "/run/hmt-ca/supabase-prod-ca.crt" in source
+    assert "rm -f /run/hmt-ca/supabase-prod-ca.crt" in source
     assert "disk <= 70" in source
     assert "memory >= 3500000" in source
     assert "--no-deps --no-build redis" in source
@@ -19,3 +22,11 @@ def test_start_script_has_order_and_no_migration() -> None:
     assert "API container did not become healthy" in source
     assert "curl -sS" not in source
     assert "--stop" in source
+
+
+def test_compose_mounts_only_ephemeral_public_ca() -> None:
+    source = Path("docker-compose.ec2.yml").read_text()
+    assert (
+        source.count("/run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro") == 4
+    )
+    assert "/etc/hmt/supabase-prod-ca.crt:/run/secrets" not in source

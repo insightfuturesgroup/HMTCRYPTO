@@ -14,6 +14,9 @@ readiness, memory, disk and images; then ordered starts for redis, API/worker/pr
 worker, UI and Caddy with `--no-deps --no-build`; API liveness status 200.
 The API check waits for the container healthcheck and then verifies HTTP 200 from
 inside the unexposed API container; it does not assume host port 8000 is published.
+The persistent CA remains root-owned mode 0600 under `/etc/hmt`. Before container
+start, ops-6 copies that public certificate to root-owned mode 0444 under `/run/hmt-ca`;
+only this ephemeral copy is mounted read-only, and the stop command removes it.
 
 FAILURE FORMAT: share only STOP/PASS lines, service name and HTTP status. Inspect
 logs locally for secrets before sharing any excerpt. No migrate service is run.
