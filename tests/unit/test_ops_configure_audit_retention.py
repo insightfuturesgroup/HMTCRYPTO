@@ -43,6 +43,8 @@ class _Connection:
             return self.installed
         if "FROM pg_roles" in query:
             return True
+        if "FROM hmt_crypto.api_audit_payloads" in query:
+            return False
         if query == "SELECT current_user":
             return "postgres"
         if query == "SELECT current_database()":
@@ -67,7 +69,7 @@ class _Connection:
                 True,
             )
         if "FROM cron.job_run_details" in query:
-            return ("succeeded", object())
+            return ("succeeded", object(), True)
         raise AssertionError("unexpected row query")
 
     async def execute(self, query: str) -> None:
@@ -110,7 +112,8 @@ async def test_verify_requires_exact_job_and_successful_run(capsys: Any) -> None
     await module.verify(connection)
     output = capsys.readouterr().out
     assert "PASS: retention job schedule, command, database, owner and active state exact" in output
-    assert "PASS: latest retention job run succeeded" in output
+    assert "PASS: latest retention job run succeeded within three minutes" in output
+    assert "PASS: no expired audit-payload backlog" in output
 
 
 def test_tool_never_accepts_owner_value_from_argv_or_environment() -> None:

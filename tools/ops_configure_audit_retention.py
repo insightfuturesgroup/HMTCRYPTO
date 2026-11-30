@@ -136,7 +136,8 @@ async def verify(connection: Any) -> None:
     if not _job_exact(row, username=username, database=database):
         raise RuntimeError("retention job missing or changed")
     latest = await connection.fetchrow(
-        """SELECT run.status, run.end_time
+        """SELECT run.status, run.end_time,
+                  run.end_time >= clock_timestamp() - interval '3 minutes'
            FROM cron.job_run_details AS run
            WHERE run.jobid=$1
            ORDER BY run.runid DESC LIMIT 1""",
@@ -145,10 +146,21 @@ async def verify(connection: Any) -> None:
     print("PASS: retention job schedule, command, database, owner and active state exact")
     if latest is None:
         print("SKIPPED: retention job has not run yet; verify again after two minutes")
-    elif latest[0] != "succeeded" or latest[1] is None:
-        raise RuntimeError("latest retention run did not succeed")
-    else:
-        print("PASS: latest retention job run succeeded")
+        return
+    if latest[0] != "succeeded" or latest[1] is None or latest[2] is not True:
+        raise RuntimeError("latest retention run is unsuccessful or stale")
+    backlog = bool(
+        await connection.fetchval(
+            """SELECT EXISTS (
+                 SELECT 1 FROM hmt_crypto.api_audit_payloads
+                 WHERE payload_expires_at <= clock_timestamp()
+               )"""
+        )
+    )
+    if backlog:
+        raise RuntimeError("expired payload backlog remains")
+    print("PASS: latest retention job run succeeded within three minutes")
+    print("PASS: no expired audit-payload backlog")
 
 
 def _inputs() -> tuple[str, str, Path, str]:

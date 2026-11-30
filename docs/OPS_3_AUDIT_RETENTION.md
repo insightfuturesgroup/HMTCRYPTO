@@ -66,7 +66,8 @@ HMT_PYTHON_BIN=~/hmt-venv-3.13.10/bin/python \
   bash ops/mac/03_configure_audit_retention.sh --verify
 ```
 
-EXPECTED OUTPUT: exact schedule/command/database/owner/active-state PASS and latest-run
-PASS. `SKIPPED` means wait one more minute and verify once; it is not go-live evidence.
+EXPECTED OUTPUT: exact schedule/command/database/owner/active-state PASS, a successful run
+within three minutes, and no expired payload backlog. `SKIPPED` means wait one more minute
+and verify once; it is not go-live evidence.
 
 SAFE FAILURE TO SHARE: only `STOP: audit retention verify failed; diagnostics suppressed`.
