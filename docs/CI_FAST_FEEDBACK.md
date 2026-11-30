@@ -1,5 +1,9 @@
 # Fast PR verification with full production gates
 
+The dated [tiered release policy](release-gate.md) supersedes the release-wait
+policy described below. Deployment enforcement remains unchanged until separately
+implemented; owner prerequisites in that document remain unconfirmed.
+
 The disposable PostgreSQL service is not the long pole in verification. The
 previous workflow spent roughly 45 minutes running every offline and PostgreSQL
 test serially in one job. Pull requests now keep real TLS-enabled PostgreSQL 17
