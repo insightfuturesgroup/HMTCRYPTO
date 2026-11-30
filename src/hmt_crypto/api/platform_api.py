@@ -456,8 +456,10 @@ def _normalize_tradingview_body(body: TradingViewSignalBody | str) -> TradingVie
         ):
             location = item.get("loc", ())
             candidate = location[-1] if location else None
-            is_allowed_field = isinstance(candidate, str) and candidate in allowed
-            fields.add(candidate if is_allowed_field else "unknown")
+            if isinstance(candidate, str) and candidate in allowed:
+                fields.add(candidate)
+            else:
+                fields.add("unknown")
             error_types.add(str(item.get("type", "unknown"))[:64])
         _LOGGER.warning(
             "tradingview_payload_validation_failed",

@@ -91,7 +91,8 @@ def test_tradingview_text_validation_never_returns_input() -> None:
 
 
 def test_tradingview_ui_explains_exact_alert_message_and_key_rotation() -> None:
-    source = Path("ui/src/PlatformApp.tsx").read_text()
+    repository_root = Path(__file__).resolve().parents[2]
+    source = (repository_root / "ui/src/PlatformApp.tsx").read_text()
 
     assert "provide the copied JSON" in source
     assert "with no prefix or suffix" in source
