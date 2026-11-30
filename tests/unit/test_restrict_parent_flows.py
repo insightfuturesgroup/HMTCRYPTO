@@ -44,6 +44,12 @@ def endpoint(name, session, actor):
         account_permission=AsyncMock(return_value="manage"),
         append_audit=AsyncMock(),
         _request_id=lambda request: "probe",
+        _account_scope=lambda account: {
+            "account_id": account.id,
+            "region": account.region,
+            "environment": account.environment,
+            "mode": account.mode,
+        },
     )
     exec(
         "from __future__ import annotations\nimport hashlib, secrets\n"
@@ -101,12 +107,15 @@ async def test_rotate_webhook_key_revokes_old_row_without_deleting():
 
 async def test_edit_configuration_explicitly_replaces_only_links():
     actor = SimpleNamespace(profile_id=uuid4(), role="admin")
+    account_id = uuid4()
     configuration = SimpleNamespace(created_by_user_id=actor.profile_id, enabled=True)
+    account = SimpleNamespace(id=account_id, region="india", environment="prod", mode="LIVE")
     added = []
     session = SimpleNamespace(
-        get=AsyncMock(return_value=configuration), add=added.append, execute=AsyncMock()
+        get=AsyncMock(side_effect=[configuration, account]),
+        add=added.append,
+        execute=AsyncMock(),
     )
-    account_id = uuid4()
     body = SimpleNamespace(account_ids=[account_id], name=None, enabled=None)
     await endpoint("update_tradingview_configuration", session, actor)(uuid4(), body, object())
     statement = session.execute.call_args.args[0]

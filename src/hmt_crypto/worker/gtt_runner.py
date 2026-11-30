@@ -286,6 +286,9 @@ async def evaluate_one_gtt(
             LiveOrderPreview(
                 id=preview_id,
                 account_id=account_id,
+                region=gtt.region,
+                environment=gtt.environment,
+                mode=gtt.mode,
                 created_by_user_id=gtt.created_by_user_id,
                 request_id=gtt.id,
                 product_id=gtt.product_id,
@@ -312,6 +315,9 @@ async def evaluate_one_gtt(
             LiveOrderIntent(
                 id=intent_id,
                 account_id=account_id,
+                region=gtt.region,
+                environment=gtt.environment,
+                mode=gtt.mode,
                 preview_id=preview_id,
                 created_by_user_id=gtt.created_by_user_id,
                 idempotency_key=gtt.id,
@@ -328,6 +334,9 @@ async def evaluate_one_gtt(
             LiveOrderSubmission(
                 id=submission_id,
                 account_id=account_id,
+                region=gtt.region,
+                environment=gtt.environment,
+                mode=gtt.mode,
                 intent_id=intent_id,
                 client_order_id=client_order_id,
                 status="PENDING",

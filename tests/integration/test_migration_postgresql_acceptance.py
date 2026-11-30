@@ -765,7 +765,7 @@ def test_migration_security_and_downgrade_contracts_on_disposable_postgres(
             False,
             True,
             True,
-            "phase34_exact_decimal_v1",
+            "phase35_account_scope_v1",
             0,
             0,
         )

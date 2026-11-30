@@ -119,6 +119,23 @@ _PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.: -]{0,127}\Z")
 _LOGGER = get_logger("api.platform")
 
 
+def _account_scope(account: Account) -> dict[str, object]:
+    """Copy the immutable account identity into one account-owned child row."""
+
+    return {
+        "account_id": account.id,
+        "region": account.region,
+        "environment": account.environment,
+        "mode": account.mode,
+    }
+
+
+def _optional_account_scope(account: Account | None) -> dict[str, object]:
+    if account is None:
+        return {"account_id": None, "region": None, "environment": None, "mode": None}
+    return _account_scope(account)
+
+
 def _payload_decimal(row: dict[str, object], key: str) -> Decimal:
     try:
         value = Decimal(str(row.get(key, "0")))
@@ -1649,7 +1666,7 @@ def install_platform_routes(
                     AccountAssignment(
                         id=uuid4(),
                         user_id=owner.id,
-                        account_id=account.id,
+                        **_account_scope(account),
                         permission="manage",
                         created_at=now,
                         updated_at=now,
@@ -1658,7 +1675,7 @@ def install_platform_routes(
                 session.add(
                     AccountLiveControl(
                         id=uuid4(),
-                        account_id=account.id,
+                        **_account_scope(account),
                         credential_state="unconfigured",
                         reconciliation_state="unknown",
                         entries_enabled=False,
@@ -1788,10 +1805,8 @@ def install_platform_routes(
         request_id = _request_id(request)
         now = datetime.now(UTC)
         async with database.transaction() as session:
-            if (
-                await session.get(Account, account_id) is None
-                or await session.get(PlatformUser, body.user_id) is None
-            ):
+            account = await session.get(Account, account_id)
+            if account is None or await session.get(PlatformUser, body.user_id) is None:
                 raise HTTPException(status_code=404, detail="assignment_target_not_found")
             row = (
                 await session.execute(
@@ -1805,7 +1820,7 @@ def install_platform_routes(
                 row = AccountAssignment(
                     id=uuid4(),
                     user_id=body.user_id,
-                    account_id=account_id,
+                    **_account_scope(account),
                     permission=body.permission,
                     created_at=now,
                     updated_at=now,
@@ -1953,7 +1968,7 @@ def install_platform_routes(
                 session.add(
                     CredentialSecretReference(
                         id=uuid4(),
-                        account_id=account.id,
+                        **_account_scope(account),
                         credential_version=version,
                         secret_arn=stored.arn,
                         fingerprint_hint=fingerprint,
@@ -2253,7 +2268,7 @@ def install_platform_routes(
             session.add(
                 PrivateReconciliationSnapshot(
                     id=uuid4(),
-                    account_id=account.id,
+                    **_account_scope(account),
                     credential_version=credential_version,
                     request_id=request_id,
                     balance_count=evidence.balance_count,
@@ -2647,7 +2662,7 @@ def install_platform_routes(
                     AccountAssignment, AccountAssignment.account_id == Account.id
                 ).where(AccountAssignment.user_id == actor.profile_id)
             rows = (await session.execute(query.order_by(Account.profile_name))).all()
-            findings: dict[str, tuple[UUID | None, str, str, str, str]] = {}
+            findings: dict[str, tuple[Account | None, str, str, str, str]] = {}
             for account, control, lease, risk in rows:
                 account_findings: list[tuple[str, str, str]] = []
                 if control is None or control.credential_state != "verified":
@@ -2680,7 +2695,7 @@ def install_platform_routes(
                 for severity, code, message in account_findings:
                     key = f"{account.id}:{code}"
                     findings[key] = (
-                        account.id,
+                        account,
                         account.profile_name,
                         severity,
                         code,
@@ -2705,14 +2720,14 @@ def install_platform_routes(
                     )
                 ).all()
             }
-            for key, (account_id, account_name, severity, code, message) in findings.items():
+            for key, (account, account_name, severity, code, message) in findings.items():
                 notification = existing.get(key)
                 if notification is None:
                     session.add(
                         PlatformNotification(
                             id=uuid4(),
                             finding_key=key,
-                            account_id=account_id,
+                            **_optional_account_scope(account),
                             account_name=account_name,
                             severity=severity,
                             code=code,
@@ -3530,6 +3545,7 @@ def install_platform_routes(
                 raise HTTPException(status_code=409, detail=qualification_reason)
             if not ready:
                 raise HTTPException(status_code=409, detail="order_preview_prerequisites_failed")
+            assert account is not None
             assert risk is not None
             assert reconciliation is not None
             assert catalogue is not None
@@ -3697,7 +3713,7 @@ def install_platform_routes(
             ).hexdigest()
             preview = LiveOrderPreview(
                 id=uuid4(),
-                account_id=body.account_id,
+                **_account_scope(account),
                 created_by_user_id=actor.profile_id,
                 request_id=request_id,
                 product_id=body.product_id,
@@ -3844,6 +3860,9 @@ def install_platform_routes(
                 LiveOrderIntent(
                     id=intent_id,
                     account_id=preview.account_id,
+                    region=preview.region,
+                    environment=preview.environment,
+                    mode=preview.mode,
                     preview_id=preview.id,
                     created_by_user_id=actor.profile_id,
                     idempotency_key=request_id,
@@ -3864,6 +3883,9 @@ def install_platform_routes(
                 LiveOrderSubmission(
                     id=uuid4(),
                     account_id=preview.account_id,
+                    region=preview.region,
+                    environment=preview.environment,
+                    mode=preview.mode,
                     intent_id=intent_id,
                     client_order_id=client_order_id,
                     status="PENDING",
@@ -4109,6 +4131,9 @@ def install_platform_routes(
                     id=uuid4(),
                     submission_id=_database_uuid(submission.id),
                     account_id=account_id,
+                    region=submission.region,
+                    environment=submission.environment,
+                    mode=submission.mode,
                     sequence=sequence,
                     from_status="PENDING",
                     to_status="BLOCKED",
@@ -4276,6 +4301,9 @@ def install_platform_routes(
                     id=uuid4(),
                     submission_id=submission.id,
                     account_id=account_id,
+                    region=submission.region,
+                    environment=submission.environment,
+                    mode=submission.mode,
                     sequence=sequence,
                     from_status="UNCERTAIN",
                     to_status="BLOCKED",
@@ -4489,7 +4517,7 @@ def install_platform_routes(
             digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
             action = LiveOrderAction(
                 id=uuid4(),
-                account_id=body.account_id,
+                **_account_scope(account),
                 created_by_user_id=actor.profile_id,
                 idempotency_key=request_id,
                 action=body.action.upper(),
@@ -4693,7 +4721,7 @@ def install_platform_routes(
             if row is None:
                 row = AccountRiskPolicy(
                     id=uuid4(),
-                    account_id=account_id,
+                    **_account_scope(account),
                     max_order_notional=limits[0],
                     max_position_notional=limits[1],
                     max_daily_loss=limits[2],
@@ -5176,10 +5204,15 @@ def install_platform_routes(
         now, configuration_id = datetime.now(UTC), uuid4()
         account_ids = list(dict.fromkeys(body.account_ids))
         async with database.transaction() as session:
+            accounts: dict[UUID, Account] = {}
             for account_id in account_ids:
                 permission = await account_permission(session, actor, account_id)
                 if actor.role == "viewer" or permission == "view":
                     raise HTTPException(status_code=403, detail="trading_permission_required")
+                account = await session.get(Account, account_id)
+                if account is None:
+                    raise HTTPException(status_code=404, detail="account_not_found")
+                accounts[account_id] = account
             session.add(
                 TradingViewConfiguration(
                     id=configuration_id,
@@ -5195,7 +5228,7 @@ def install_platform_routes(
                     TradingViewConfigurationAccount(
                         id=uuid4(),
                         configuration_id=configuration_id,
-                        account_id=account_id,
+                        **_account_scope(accounts[account_id]),
                         created_at=now,
                     )
                 )
@@ -5214,10 +5247,15 @@ def install_platform_routes(
                 raise HTTPException(status_code=404, detail="configuration_not_found")
             if body.account_ids is not None:
                 account_ids = list(dict.fromkeys(body.account_ids))
+                accounts: dict[UUID, Account] = {}
                 for account_id in account_ids:
                     permission = await account_permission(session, actor, account_id)
                     if actor.role == "viewer" or permission == "view":
                         raise HTTPException(status_code=403, detail="trading_permission_required")
+                    account = await session.get(Account, account_id)
+                    if account is None:
+                        raise HTTPException(status_code=404, detail="account_not_found")
+                    accounts[account_id] = account
                 await session.execute(
                     sql_delete(TradingViewConfigurationAccount).where(
                         TradingViewConfigurationAccount.configuration_id == configuration_id
@@ -5229,7 +5267,7 @@ def install_platform_routes(
                         TradingViewConfigurationAccount(
                             id=uuid4(),
                             configuration_id=configuration_id,
-                            account_id=account_id,
+                            **_account_scope(accounts[account_id]),
                             created_at=now,
                         )
                     )
@@ -5442,10 +5480,14 @@ def install_platform_routes(
             raise HTTPException(status_code=403, detail="permission_denied")
         now = datetime.now(UTC)
         async with database.transaction() as session:
+            account: Account | None = None
             if body.account_id is not None:
                 permission = await account_permission(session, actor, body.account_id)
                 if actor.role != "admin" and permission != "manage":
                     raise HTTPException(status_code=403, detail="permission_denied")
+                account = await session.get(Account, body.account_id)
+                if account is None:
+                    raise HTTPException(status_code=404, detail="account_not_found")
             product_ids = {item.product_id for item in body.settings}
             snapshot_id = await session.scalar(
                 select(CatalogueSnapshot.id)
@@ -5493,7 +5535,7 @@ def install_platform_routes(
                 if row is None:
                     row = CryptoContractSetting(
                         id=uuid4(),
-                        account_id=body.account_id,
+                        **_optional_account_scope(account),
                         product_id=item.product_id,
                         symbol=catalogue_products[item.product_id],
                         atr_multiplier=atr,
@@ -5537,7 +5579,7 @@ def install_platform_routes(
                     session.add(
                         TradingViewSymbolMapping(
                             id=uuid4(),
-                            account_id=body.account_id,
+                            **_optional_account_scope(account),
                             tradingview_symbol=tv_symbol,
                             product_id=item.product_id,
                             delta_symbol=catalogue_products[item.product_id],
@@ -5630,6 +5672,9 @@ def install_platform_routes(
             permission = await account_permission(session, actor, body.account_id)
             if actor.role != "admin" and permission != "manage":
                 raise HTTPException(status_code=403, detail="permission_denied")
+            account = await session.get(Account, body.account_id)
+            if account is None:
+                raise HTTPException(status_code=404, detail="account_not_found")
             if not body.protection_required:
                 raise HTTPException(status_code=409, detail="protection_required")
             product = await session.scalar(
@@ -5650,7 +5695,7 @@ def install_platform_routes(
             session.add(
                 TradingViewStrategy(
                     id=strategy_id,
-                    account_id=body.account_id,
+                    **_account_scope(account),
                     created_by_user_id=actor.profile_id,
                     name=body.name,
                     product_id=body.product_id,
@@ -6026,6 +6071,9 @@ def install_platform_routes(
                             strategy_id=None,
                             configuration_id=configuration.id,
                             account_id=link.account_id,
+                            region=link.region,
+                            environment=link.environment,
+                            mode=link.mode,
                             external_signal_id=body.signal_id,
                             side=execution_side,
                             product_id=mapping.product_id,
@@ -6125,6 +6173,9 @@ def install_platform_routes(
                             strategy_id=strategy.id,
                             configuration_id=None,
                             account_id=strategy.account_id,
+                            region=strategy.region,
+                            environment=strategy.environment,
+                            mode=strategy.mode,
                             external_signal_id=body.signal_id,
                             side=execution_side,
                             limit_price=body.limit_price,
@@ -6233,7 +6284,7 @@ def install_platform_routes(
                     raise HTTPException(status_code=409, detail="account_not_live_ready")
                 row = GttOrder(
                     id=gtt_id,
-                    account_id=body.account_id,
+                    **_account_scope(account),
                     created_by_user_id=actor.profile_id,
                     product_id=body.product_id,
                     symbol=body.symbol,

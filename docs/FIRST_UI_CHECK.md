@@ -29,7 +29,7 @@ PROMPTS: see `docs/OPS_2_MIGRATE_MUMBAI.md`; use the same CI-green deploy SHA.
 
 COMMAND: `bash ops/mac/02_migrate_mumbai.sh`
 
-EXPECTED OUTPUT: phase34 head, 189 restrictive FKs, phase33 ACL PASS, retention
+EXPECTED OUTPUT: phase35 head, 189 restrictive FKs, phase33 ACL PASS, retention
 EXECUTE PASS, and GET-only confirmation that `hmt_crypto` is not Data API exposed.
 
 FAILURE FORMAT: fixed category/STOP/PASS lines only.

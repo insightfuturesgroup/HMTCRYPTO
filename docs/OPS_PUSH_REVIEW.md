@@ -54,8 +54,8 @@ YOU WILL BE PROMPTED FOR: Nothing. Open HMTCRYPTO > Actions > verify > the lates
 audit-branch/PR commit. Also inspect the PR Checks tab.
 COMMAND: Review backend, ui, postgres-acceptance and deployment-shape jobs and
 download the full-suite-pg17 artifact when available. Do not run a deploy workflow.
-EXPECTED OUTPUT: Passing verification jobs with exactly one documented scoped-FK
-assertion reported as XFAIL by tools.ci_pytest_policy, not an unexplained red job:
+EXPECTED OUTPUT: Passing verification jobs with no expected failures. The scoped-FK
+assertion below must run and pass normally:
 
 - tests/integration/test_execution_schema_metadata.py::test_execution_metadata_tables_and_compiles_postgres
 
@@ -64,8 +64,8 @@ named constraints, restrictive account/credential foreign keys on scope-bearing
 tables, and the foundational composite account foreign key. Keep it out of the
 exception list and do not weaken its assertions.
 
-Any other failure, missing expected failure, unexpected pass, or safety skip/deselection
-must fail verification. The expected-failure list must be empty before go-live.
+Any failure or safety skip/deselection must fail verification. The expected-failure list
+must remain empty before go-live.
 A deduplicated push run may skip jobs when a PR run is selected; inspect that PR run.
 IF IT FAILS: Send commit SHA, job names, failed test IDs, counts and skip reasons.
 Do not paste complete logs until you have checked that they contain no secrets.

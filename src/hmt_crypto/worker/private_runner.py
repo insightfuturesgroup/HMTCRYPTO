@@ -340,6 +340,9 @@ async def _auto_activate_healthy_account(
                 LiveQualificationEvidence(
                     id=uuid4(),
                     account_id=claim.account_id,
+                    region=account.region,
+                    environment=account.environment,
+                    mode=account.mode,
                     release_commit="0" * 40,
                     evidence_sha256=digest,
                     evidence_payload=binding_payload,
@@ -456,6 +459,9 @@ async def _claim(
             lease = PrivateWorkerLease(
                 id=uuid4(),
                 account_id=account_id,
+                region=account.region,
+                environment=account.environment,
+                mode=account.mode,
                 owner_id=process.owner_id,
                 credential_version=account.current_credential_version,
                 generation=1,
@@ -550,6 +556,9 @@ async def _publish(
                 PrivateReconciliationSnapshot(
                     id=uuid4(),
                     account_id=claim.account_id,
+                    region=account.region,
+                    environment=account.environment,
+                    mode=account.mode,
                     credential_version=claim.credential_version,
                     request_id=uuid4(),
                     balance_count=evidence.balance_count,

@@ -324,6 +324,9 @@ async def admit_one_tradingview_signal(
             LiveOrderPreview(
                 id=preview_id,
                 account_id=account_id,
+                region=account.region,
+                environment=account.environment,
+                mode=account.mode,
                 created_by_user_id=created_by_user_id,
                 request_id=signal.id,
                 product_id=product_id,
@@ -350,6 +353,9 @@ async def admit_one_tradingview_signal(
             LiveOrderIntent(
                 id=intent_id,
                 account_id=account_id,
+                region=account.region,
+                environment=account.environment,
+                mode=account.mode,
                 preview_id=preview_id,
                 created_by_user_id=created_by_user_id,
                 idempotency_key=signal.id,
@@ -366,6 +372,9 @@ async def admit_one_tradingview_signal(
             LiveOrderSubmission(
                 id=submission_id,
                 account_id=account_id,
+                region=account.region,
+                environment=account.environment,
+                mode=account.mode,
                 intent_id=intent_id,
                 client_order_id=client_order_id,
                 status="PENDING",

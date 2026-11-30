@@ -9,15 +9,9 @@ import pytest
 from tools import ci_pytest_policy as policy
 
 
-def test_expected_failures_contains_only_the_remaining_patch_1c_contract():
+def test_expected_failures_is_empty_after_patch_1c():
     expected = json.loads(Path("tools/ci_expected_failures.json").read_text())
-    assert expected == {
-        "tests/integration/test_execution_schema_metadata.py::"
-        "test_execution_metadata_tables_and_compiles_postgres": (
-            "Patch 1c: account foreign keys lack region/environment/mode columns; "
-            "remove before go-live."
-        )
-    }
+    assert expected == {}
     assert (
         "tests/integration/test_identity_catalogue_schema.py::"
         "test_postgres_ddl_has_private_scoped_named_restrict_constraints" not in expected

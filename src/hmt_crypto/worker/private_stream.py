@@ -125,6 +125,9 @@ async def _persist(
             PrivateStreamEvidence(
                 id=uuid4(),
                 account_id=account_id,
+                region=lease.region,
+                environment=lease.environment,
+                mode=lease.mode,
                 channel=channel,
                 state=state,
                 sequence_number=sequence,

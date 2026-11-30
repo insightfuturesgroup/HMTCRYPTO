@@ -18,4 +18,5 @@ def test_go_live_blockers_include_patch_and_digest_followup() -> None:
         assert identifier in source
     assert "Patch 1c" in source
     assert "test_execution_metadata_tables_and_compiles_postgres" in source
+    assert "normal passing test" in source
     assert "CI-built ARM64 images" in source

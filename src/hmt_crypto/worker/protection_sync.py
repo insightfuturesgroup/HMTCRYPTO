@@ -206,6 +206,9 @@ async def sync_one_protection_group(
             ProtectionGroup(
                 id=group_id,
                 account_id=account_id,
+                region=preview.region,
+                environment=preview.environment,
+                mode=preview.mode,
                 entry_intent_id=intent.id,
                 product_id=preview.product_id,
                 symbol=product.symbol,
@@ -236,6 +239,9 @@ async def sync_one_protection_group(
                 GttOrder(
                     id=uuid4(),
                     account_id=account_id,
+                    region=preview.region,
+                    environment=preview.environment,
+                    mode=preview.mode,
                     created_by_user_id=preview.created_by_user_id,
                     protection_group_id=group_id,
                     product_id=preview.product_id,

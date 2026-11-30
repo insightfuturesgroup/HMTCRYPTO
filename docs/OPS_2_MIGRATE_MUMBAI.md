@@ -12,7 +12,7 @@ come from GitHub, Supabase Dashboard, the password manager, and
 
 COMMAND: `bash ops/mac/02_migrate_mumbai.sh`
 
-EXPECTED OUTPUT: head `phase34_exact_decimal_v1`; 189 restrictive FKs; zero
+EXPECTED OUTPUT: head `phase35_account_scope_v1`; 189 restrictive FKs; zero
 PUBLIC/anon/authenticated EXECUTE grants on all six phase33 functions; and EXECUTE
 on `purge_expired_audit_payload(uuid,text)` for `hmt_audit_retention`. Then run
 `tools/ops_supabase_harden.py` without `--apply`; exposed schemas must remain
