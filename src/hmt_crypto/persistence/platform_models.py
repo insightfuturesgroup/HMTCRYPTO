@@ -2,12 +2,12 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
-    ForeignKey,
     Index,
     Numeric,
     Text,
@@ -15,11 +15,73 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy import (
+    ForeignKey as _SQLAlchemyForeignKey,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from hmt_crypto.persistence.db import Base
-from hmt_crypto.persistence.schema_support import NulFreeString, StrictBigInteger, bounded
-from hmt_crypto.persistence.types import UTCDateTime
+from hmt_crypto.persistence.schema_support import (
+    NulFreeString,
+    StrictBigInteger,
+    account_fk,
+    bounded,
+    mode_check,
+    venue_checks,
+)
+from hmt_crypto.persistence.types import ExactDecimal, UTCDateTime, exact_decimal_checks
+
+
+def _exact_decimal_checks(*column_names: str) -> tuple[CheckConstraint, ...]:
+    decimal_type = ExactDecimal(38, 18)
+    return tuple(
+        constraint
+        for column_name in column_names
+        for constraint in exact_decimal_checks(column_name, decimal_type)
+    )
+
+
+def ForeignKey(column: str, **kwargs: Any) -> _SQLAlchemyForeignKey:
+    """Build platform foreign keys with the schema's restrictive action contract."""
+
+    kwargs["onupdate"] = "RESTRICT"
+    kwargs["ondelete"] = "RESTRICT"
+    return _SQLAlchemyForeignKey(column, **kwargs)
+
+
+class RequiredAccountScope:
+    """Non-null account identity carried by every account-owned platform row."""
+
+    account_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    region: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
+    environment: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
+    mode: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
+
+
+class OptionalAccountScope:
+    """All-null or fully scoped account identity for platform-global rows."""
+
+    account_id: Mapped[UUID | None] = mapped_column(Uuid)
+    region: Mapped[str | None] = mapped_column(NulFreeString(16))
+    environment: Mapped[str | None] = mapped_column(NulFreeString(16))
+    mode: Mapped[str | None] = mapped_column(NulFreeString(16))
+
+
+def account_scope_constraints(table: str, *, optional: bool = False) -> tuple[Any, ...]:
+    """Return fresh scope checks and a composite account foreign key."""
+
+    constraints: tuple[Any, ...] = (*venue_checks(), mode_check(), account_fk(table))
+    if not optional:
+        return constraints
+    return (
+        *constraints,
+        CheckConstraint(
+            "(account_id IS NULL AND region IS NULL AND environment IS NULL AND mode IS NULL) OR "
+            "(account_id IS NOT NULL AND region IS NOT NULL AND environment IS NOT NULL "
+            "AND mode IS NOT NULL)",
+            name="account_scope_all_or_none",
+        ),
+    )
 
 
 class PlatformUser(Base):
@@ -40,9 +102,7 @@ class PlatformUser(Base):
     full_name: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     role: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     status: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
-    password_change_required: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    password_change_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -74,9 +134,10 @@ class PlatformSession(Base):
     user_agent_sha256: Mapped[str | None] = mapped_column(NulFreeString(64))
 
 
-class PlatformNotification(Base):
+class PlatformNotification(OptionalAccountScope, Base):
     __tablename__ = "platform_notifications"
     __table_args__ = (
+        *account_scope_constraints(__tablename__, optional=True),
         CheckConstraint("severity IN ('critical','warning')", name="severity_allowed"),
         CheckConstraint("last_observed_at >= first_observed_at", name="observed_order"),
         UniqueConstraint("finding_key", name="uq_platform_notifications_finding_key"),
@@ -90,9 +151,6 @@ class PlatformNotification(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     finding_key: Mapped[str] = mapped_column(NulFreeString(256), nullable=False)
-    account_id: Mapped[UUID | None] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT")
-    )
     account_name: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     severity: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     code: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
@@ -106,9 +164,10 @@ class PlatformNotification(Base):
     )
 
 
-class AccountAssignment(Base):
+class AccountAssignment(RequiredAccountScope, Base):
     __tablename__ = "account_assignments"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("permission IN ('view','trade','manage')", name="permission_allowed"),
         UniqueConstraint("user_id", "account_id", name="uq_account_assignments_user_account"),
         Index("ix_account_assignments_account", "account_id"),
@@ -118,17 +177,15 @@ class AccountAssignment(Base):
     user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
     )
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     permission: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class CredentialSecretReference(Base):
+class CredentialSecretReference(RequiredAccountScope, Base):
     __tablename__ = "credential_secret_references"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("credential_version >= 1", name="version_positive"),
         CheckConstraint(
             "status IN ('pending_verification','verified','revoked')", name="status_allowed"
@@ -142,9 +199,6 @@ class CredentialSecretReference(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     credential_version: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     secret_arn: Mapped[str] = mapped_column(NulFreeString(2048), nullable=False)
     fingerprint_hint: Mapped[str] = mapped_column(NulFreeString(12), nullable=False)
@@ -221,6 +275,7 @@ class MarketQuote(Base):
 class MarketCandle(Base):
     __tablename__ = "market_candles"
     __table_args__ = (
+        *_exact_decimal_checks("open", "high", "low", "close", "volume"),
         CheckConstraint("region = 'india'", name="india_only"),
         CheckConstraint("environment = 'prod'", name="prod_only"),
         CheckConstraint("resolution = '1m'", name="resolution"),
@@ -246,11 +301,11 @@ class MarketCandle(Base):
     symbol: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     resolution: Mapped[str] = mapped_column(NulFreeString(8), nullable=False)
     timestamp: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
-    open: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    high: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    low: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    close: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    volume: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    open: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    high: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    low: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    close: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    volume: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
@@ -293,11 +348,13 @@ class ApplicationSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class ProtectionGroup(Base):
+class ProtectionGroup(RequiredAccountScope, Base):
     """One fill-bound three-leg reduce-only OCO protection group."""
 
     __tablename__ = "protection_groups"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks("average_fill_price"),
         CheckConstraint(
             "status IN ('pending_fill','armed','claiming','completed','cancelled','failed')",
             name="status_allowed",
@@ -310,9 +367,6 @@ class ProtectionGroup(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     entry_intent_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.live_order_intents.id", ondelete="RESTRICT"), nullable=False
     )
@@ -320,7 +374,7 @@ class ProtectionGroup(Base):
     symbol: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     exit_side: Mapped[str] = mapped_column(NulFreeString(8), nullable=False)
     protected_contracts: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
-    average_fill_price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
+    average_fill_price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
     strategy_version: Mapped[int | None] = mapped_column(StrictBigInteger())
     protection_version: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     catalogue_revision: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
@@ -345,11 +399,13 @@ class ProtectionGroup(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class GttOrder(Base):
+class GttOrder(RequiredAccountScope, Base):
     """Durable application-managed exit trigger; never implies dispatch authority."""
 
     __tablename__ = "gtt_orders"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks("trail_anchor"),
         CheckConstraint(
             "trigger_kind IN ('stop_loss','target','trailing_stop')", name="trigger_kind_allowed"
         ),
@@ -382,9 +438,6 @@ class GttOrder(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
     )
@@ -399,7 +452,7 @@ class GttOrder(Base):
     trigger_price: Mapped[str | None] = mapped_column(NulFreeString(64))
     trail_offset: Mapped[str | None] = mapped_column(NulFreeString(64))
     limit_price: Mapped[str | None] = mapped_column(NulFreeString(64))
-    trail_anchor: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    trail_anchor: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
     last_quote_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.market_quotes.id", ondelete="RESTRICT")
     )
@@ -417,9 +470,10 @@ class GttOrder(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class TradingViewStrategy(Base):
+class TradingViewStrategy(RequiredAccountScope, Base):
     __tablename__ = "tradingview_strategies"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("contracts > 0", name="contracts_positive"),
         CheckConstraint("order_type IN ('market','limit')", name="order_type_allowed"),
         CheckConstraint("version >= 1", name="version_positive"),
@@ -431,9 +485,6 @@ class TradingViewStrategy(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
     )
@@ -459,11 +510,12 @@ class TradingViewStrategy(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class CryptoContractSetting(Base):
+class CryptoContractSetting(OptionalAccountScope, Base):
     """Sparse global/per-account execution settings for one Delta contract."""
 
     __tablename__ = "crypto_contract_settings"
     __table_args__ = (
+        *account_scope_constraints(__tablename__, optional=True),
         CheckConstraint("atr_multiplier > 0", name="atr_multiplier_positive"),
         CheckConstraint("atr_period > 0", name="atr_period_positive"),
         CheckConstraint(
@@ -489,9 +541,6 @@ class CryptoContractSetting(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID | None] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="CASCADE")
-    )
     product_id: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     symbol: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     atr_multiplier: Mapped[Decimal] = mapped_column(Numeric(18, 8), nullable=False)
@@ -508,18 +557,108 @@ class CryptoContractSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
+class TradingViewConfiguration(Base):
+    """A stable webhook identity which can fan out to several Delta accounts."""
+
+    __tablename__ = "tradingview_configurations"
+    __table_args__ = (
+        UniqueConstraint("created_by_user_id", "name", name="uq_tv_configurations_owner_name"),
+        Index("ix_tv_configurations_owner_enabled", "created_by_user_id", "enabled"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class TradingViewConfigurationAccount(RequiredAccountScope, Base):
+    __tablename__ = "tradingview_configuration_accounts"
+    __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        UniqueConstraint("configuration_id", "account_id", name="uq_tv_configuration_accounts"),
+        Index("ix_tv_configuration_accounts_account", "account_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    configuration_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("hmt_crypto.tradingview_configurations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class TradingViewSymbolMapping(OptionalAccountScope, Base):
+    """Explicit TradingView ticker to Delta product mapping, globally or per account."""
+
+    __tablename__ = "tradingview_symbol_mappings"
+    __table_args__ = (
+        *account_scope_constraints(__tablename__, optional=True),
+        Index(
+            "uq_tv_symbol_mappings_global",
+            "tradingview_symbol",
+            unique=True,
+            postgresql_where=text("account_id IS NULL"),
+        ),
+        Index(
+            "uq_tv_symbol_mappings_account",
+            "account_id",
+            "tradingview_symbol",
+            unique=True,
+            postgresql_where=text("account_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_tv_symbol_mappings_global_product",
+            "product_id",
+            unique=True,
+            postgresql_where=text("account_id IS NULL"),
+        ),
+        Index(
+            "uq_tv_symbol_mappings_account_product",
+            "account_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("account_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tradingview_symbol: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
+    product_id: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
+    delta_symbol: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
 class TradingViewWebhookKey(Base):
     __tablename__ = "tradingview_webhook_keys"
     __table_args__ = (
         UniqueConstraint("key_sha256", name="uq_tv_webhook_keys_digest"),
+        CheckConstraint(
+            "(strategy_id IS NULL) <> (configuration_id IS NULL)", name="exactly_one_target"
+        ),
         Index("ix_tv_webhook_keys_strategy_active", "strategy_id", "revoked_at"),
+        Index("ix_tv_webhook_keys_configuration_active", "configuration_id", "revoked_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    strategy_id: Mapped[UUID] = mapped_column(
+    strategy_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("hmt_crypto.tradingview_strategies.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
+    )
+    configuration_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("hmt_crypto.tradingview_configurations.id", ondelete="CASCADE"),
     )
     key_sha256: Mapped[str] = mapped_column(NulFreeString(64), nullable=False)
     key_fingerprint: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
@@ -530,9 +669,11 @@ class TradingViewWebhookKey(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
-class TradingViewSignal(Base):
+class TradingViewSignal(RequiredAccountScope, Base):
     __tablename__ = "tradingview_signals"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks("atr_value"),
         CheckConstraint("side IN ('buy','sell')", name="side_allowed"),
         CheckConstraint(
             "status IN ('received','admitted','rejected','duplicate')", name="status_allowed"
@@ -540,19 +681,40 @@ class TradingViewSignal(Base):
         UniqueConstraint("strategy_id", "external_signal_id", name="uq_tv_signals_external"),
         Index("ix_tv_signals_strategy_received", "strategy_id", "received_at"),
         Index("ix_tv_signals_account_status", "account_id", "status"),
+        Index(
+            "uq_tv_signals_configuration_external",
+            "configuration_id",
+            "account_id",
+            "external_signal_id",
+            unique=True,
+            postgresql_where=text("configuration_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    strategy_id: Mapped[UUID] = mapped_column(
+    strategy_id: Mapped[UUID | None] = mapped_column(
         Uuid,
         ForeignKey("hmt_crypto.tradingview_strategies.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
+    configuration_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("hmt_crypto.tradingview_configurations.id", ondelete="RESTRICT"),
     )
     external_signal_id: Mapped[str] = mapped_column(NulFreeString(128), nullable=False)
     side: Mapped[str] = mapped_column(NulFreeString(8), nullable=False)
+    product_id: Mapped[int | None] = mapped_column(StrictBigInteger())
+    symbol: Mapped[str | None] = mapped_column(NulFreeString(128))
+    contracts: Mapped[int | None] = mapped_column(StrictBigInteger())
+    order_type: Mapped[str | None] = mapped_column(NulFreeString(8))
+    reduce_only: Mapped[bool | None] = mapped_column(Boolean)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT")
+    )
+    atr_value: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
+    atr_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
+    stop_loss_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
+    target_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     limit_price: Mapped[str | None] = mapped_column(NulFreeString(64))
     payload_sha256: Mapped[str] = mapped_column(NulFreeString(64), nullable=False)
     status: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
@@ -562,11 +724,12 @@ class TradingViewSignal(Base):
     processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
-class AccountLiveControl(Base):
+class AccountLiveControl(RequiredAccountScope, Base):
     """Fail-closed Live readiness state; absence and unknown states deny dispatch."""
 
     __tablename__ = "account_live_controls"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint(
             "credential_state IN ('unconfigured','pending','verified','failed')",
             name="credential_state_allowed",
@@ -581,9 +744,6 @@ class AccountLiveControl(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     credential_state: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     reconciliation_state: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     entries_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -599,11 +759,12 @@ class AccountLiveControl(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class PrivateReconciliationSnapshot(Base):
+class PrivateReconciliationSnapshot(RequiredAccountScope, Base):
     """Bounded evidence from one read-only Delta private-state acquisition."""
 
     __tablename__ = "private_reconciliation_snapshots"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("credential_version >= 1", name="credential_version_pos"),
         CheckConstraint("balance_count >= 0", name="balance_count_nonneg"),
         CheckConstraint("position_count >= 0", name="position_count_nonneg"),
@@ -642,9 +803,6 @@ class PrivateReconciliationSnapshot(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     credential_version: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     request_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     balance_count: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
@@ -666,11 +824,12 @@ class PrivateReconciliationSnapshot(Base):
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class PrivateWorkerLease(Base):
+class PrivateWorkerLease(RequiredAccountScope, Base):
     """One expiring owner per account; loss of ownership removes read authority."""
 
     __tablename__ = "private_worker_leases"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("credential_version >= 1", name="credential_version_pos"),
         CheckConstraint("generation >= 1", name="generation_pos"),
         CheckConstraint("lease_until > heartbeat_at", name="lease_after_heartbeat"),
@@ -679,9 +838,6 @@ class PrivateWorkerLease(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     owner_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     credential_version: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     generation: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
@@ -689,11 +845,21 @@ class PrivateWorkerLease(Base):
     lease_until: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class AccountRiskPolicy(Base):
+class AccountRiskPolicy(RequiredAccountScope, Base):
     """Admin-owned hard limits required before any Live gate can open."""
 
     __tablename__ = "account_risk_policies"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks(
+            "max_order_notional",
+            "max_position_notional",
+            "max_daily_loss",
+            "usd_inr_rate",
+            "max_order_limit_inr",
+            "max_position_limit_inr",
+            "max_daily_loss_limit_inr",
+        ),
         CheckConstraint("max_order_notional > 0", name="max_order_notional_pos"),
         CheckConstraint("max_position_notional > 0", name="max_position_notional_pos"),
         CheckConstraint("max_daily_loss > 0", name="max_daily_loss_pos"),
@@ -701,6 +867,7 @@ class AccountRiskPolicy(Base):
         CheckConstraint("max_inflight_signals >= 1", name="max_inflight_signals_pos"),
         CheckConstraint("usd_inr_rate > 0", name="usd_inr_rate_pos"),
         CheckConstraint("limit_currency = 'INR'", name="limit_currency_inr"),
+        CheckConstraint("auto_activation_enabled = false", name="auto_activation_disabled"),
         CheckConstraint("version >= 1", name="version_pos"),
         UniqueConstraint("account_id", name="uq_account_risk_policies_account"),
         Index("ix_account_risk_policies_updated_by", "updated_by_user_id"),
@@ -711,26 +878,23 @@ class AccountRiskPolicy(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
-    max_order_notional: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    max_position_notional: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    max_daily_loss: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
+    max_order_notional: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    max_position_notional: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    max_daily_loss: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
     max_open_orders: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     max_inflight_signals: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False, default=5)
     limit_currency: Mapped[str] = mapped_column(NulFreeString(8), nullable=False, default="INR")
     usd_inr_rate: Mapped[Decimal] = mapped_column(
-        Numeric(18, 6), nullable=False, default=Decimal("100")
+        ExactDecimal(38, 18), nullable=False, default=Decimal("100")
     )
     max_order_limit_inr: Mapped[Decimal] = mapped_column(
-        Numeric(38, 18), nullable=False, default=Decimal("5000")
+        ExactDecimal(38, 18), nullable=False, default=Decimal("5000")
     )
     max_position_limit_inr: Mapped[Decimal] = mapped_column(
-        Numeric(38, 18), nullable=False, default=Decimal("10000")
+        ExactDecimal(38, 18), nullable=False, default=Decimal("10000")
     )
     max_daily_loss_limit_inr: Mapped[Decimal] = mapped_column(
-        Numeric(38, 18), nullable=False, default=Decimal("2000")
+        ExactDecimal(38, 18), nullable=False, default=Decimal("2000")
     )
     allowed_product_ids: Mapped[str] = mapped_column(Text, nullable=False)
     product_scope_mode: Mapped[str] = mapped_column(
@@ -748,11 +912,12 @@ class AccountRiskPolicy(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class PrivateStreamEvidence(Base):
+class PrivateStreamEvidence(RequiredAccountScope, Base):
     """Durable, secret-free evidence for one authenticated private channel."""
 
     __tablename__ = "private_stream_evidence"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint(
             "channel IN ('orders','positions','margins','v2/user_trades')", name="channel_allowed"
         ),
@@ -770,9 +935,6 @@ class PrivateStreamEvidence(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     channel: Mapped[str] = mapped_column(NulFreeString(32), nullable=False)
     state: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     sequence_number: Mapped[int | None] = mapped_column(StrictBigInteger())
@@ -783,11 +945,12 @@ class PrivateStreamEvidence(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class LiveQualificationEvidence(Base):
+class LiveQualificationEvidence(RequiredAccountScope, Base):
     """Immutable approval evidence; digest activation is a separate operator action."""
 
     __tablename__ = "live_qualification_evidence"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint(
             "status IN ('collecting','qualified','rejected','revoked')", name="status_allowed"
         ),
@@ -796,9 +959,6 @@ class LiveQualificationEvidence(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     release_commit: Mapped[str] = mapped_column(NulFreeString(40), nullable=False)
     evidence_sha256: Mapped[str] = mapped_column(NulFreeString(64), nullable=False)
     evidence_payload: Mapped[str] = mapped_column(Text, nullable=False)
@@ -835,11 +995,13 @@ class PlatformLiveControl(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class LiveOrderPreview(Base):
+class LiveOrderPreview(RequiredAccountScope, Base):
     """Short-lived, non-dispatchable Live validation evidence."""
 
     __tablename__ = "live_order_previews"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks("limit_price", "price", "notional"),
         CheckConstraint("side IN ('buy','sell')", name="side_allowed"),
         CheckConstraint("order_type IN ('market','limit')", name="order_type_allowed"),
         CheckConstraint("contracts >= 1", name="contracts_pos"),
@@ -851,9 +1013,6 @@ class LiveOrderPreview(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
     )
@@ -862,11 +1021,11 @@ class LiveOrderPreview(Base):
     side: Mapped[str] = mapped_column(NulFreeString(8), nullable=False)
     contracts: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     order_type: Mapped[str] = mapped_column(NulFreeString(8), nullable=False)
-    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    limit_price: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
     reduce_only: Mapped[bool] = mapped_column(Boolean, nullable=False)
     price_basis: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
-    price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    notional: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
+    price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    notional: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
     catalogue_snapshot_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.catalogue_snapshots.id", ondelete="RESTRICT"), nullable=False
     )
@@ -881,11 +1040,12 @@ class LiveOrderPreview(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class LiveOrderIntent(Base):
+class LiveOrderIntent(RequiredAccountScope, Base):
     """Durable admitted intent with no exchange-dispatch capability."""
 
     __tablename__ = "live_order_intents"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("status = 'ADMITTED'", name="admitted_only"),
         UniqueConstraint("preview_id", name="uq_live_order_intents_preview"),
         UniqueConstraint("account_id", "idempotency_key", name="uq_live_order_intents_request"),
@@ -894,9 +1054,6 @@ class LiveOrderIntent(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     preview_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.live_order_previews.id", ondelete="RESTRICT"), nullable=False
     )
@@ -913,11 +1070,12 @@ class LiveOrderIntent(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class LiveOrderSubmission(Base):
+class LiveOrderSubmission(RequiredAccountScope, Base):
     """Durable lease-fenced submission state; transport remains separately qualified."""
 
     __tablename__ = "live_order_submissions"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint(
             "status IN ('PENDING','CLAIMED','PREPARED','SENDING','UNCERTAIN',"
             "'ACCEPTED','REJECTED','BLOCKED')",
@@ -995,9 +1153,6 @@ class LiveOrderSubmission(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     intent_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.live_order_intents.id", ondelete="RESTRICT"), nullable=False
     )
@@ -1026,11 +1181,12 @@ class LiveOrderSubmission(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
-class LiveOrderSubmissionEvent(Base):
+class LiveOrderSubmissionEvent(RequiredAccountScope, Base):
     """Append-only transition evidence for one Live submission."""
 
     __tablename__ = "live_order_submission_events"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("sequence >= 1", name="sequence_positive"),
         CheckConstraint(
             "from_status IN ('PENDING','CLAIMED','PREPARED','SENDING','UNCERTAIN',"
@@ -1052,9 +1208,6 @@ class LiveOrderSubmissionEvent(Base):
         ForeignKey("hmt_crypto.live_order_submissions.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     sequence: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     from_status: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     to_status: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
@@ -1065,11 +1218,12 @@ class LiveOrderSubmissionEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class LiveOrderRecoveryCheck(Base):
+class LiveOrderRecoveryCheck(RequiredAccountScope, Base):
     """Append-only evidence from client-order-ID uncertainty lookup."""
 
     __tablename__ = "live_order_recovery_checks"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
         CheckConstraint("attempt >= 1", name="attempt_positive"),
         CheckConstraint("result IN ('FOUND','NOT_FOUND','UNAVAILABLE')", name="result_allowed"),
         CheckConstraint(
@@ -1087,9 +1241,6 @@ class LiveOrderRecoveryCheck(Base):
         ForeignKey("hmt_crypto.live_order_submissions.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     attempt: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     result: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)
     client_order_id: Mapped[str] = mapped_column(NulFreeString(32), nullable=False)
@@ -1101,11 +1252,13 @@ class LiveOrderRecoveryCheck(Base):
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
-class LiveOrderAction(Base):
+class LiveOrderAction(RequiredAccountScope, Base):
     """One durable cancel or non-risk-increasing modification request."""
 
     __tablename__ = "live_order_actions"
     __table_args__ = (
+        *account_scope_constraints(__tablename__),
+        *_exact_decimal_checks("target_limit_price"),
         CheckConstraint("action IN ('CANCEL','MODIFY')", name="action_allowed"),
         CheckConstraint(
             "status IN ('PENDING','SENDING','UNCERTAIN','SUCCEEDED','REJECTED','BLOCKED')",
@@ -1130,9 +1283,6 @@ class LiveOrderAction(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    account_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("hmt_crypto.accounts.id", ondelete="RESTRICT"), nullable=False
-    )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("hmt_crypto.platform_users.id", ondelete="RESTRICT"), nullable=False
     )
@@ -1141,7 +1291,7 @@ class LiveOrderAction(Base):
     order_id: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     product_id: Mapped[int] = mapped_column(StrictBigInteger(), nullable=False)
     target_size: Mapped[int | None] = mapped_column(StrictBigInteger())
-    target_limit_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    target_limit_price: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
     request_payload: Mapped[str] = mapped_column(Text, nullable=False)
     request_sha256: Mapped[str] = mapped_column(NulFreeString(64), nullable=False)
     status: Mapped[str] = mapped_column(NulFreeString(16), nullable=False)

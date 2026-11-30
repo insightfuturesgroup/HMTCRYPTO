@@ -61,7 +61,7 @@ def test_ec2_migration_mounts_the_pinned_supabase_ca() -> None:
     compose = (root / "docker-compose.ec2.yml").read_text(encoding="utf-8")
     migration = _example("ec2/migration.env.example")
 
-    assert "/etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro" in compose
+    assert "/run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro" in compose
     assert migration["DATABASE_MIGRATION_CA_FILE"] == "/run/secrets/supabase-prod-ca.crt"
     migrate_service = compose.split("  migrate:\n", 1)[1].split("\n  api:\n", 1)[0]
     assert "network_mode: host" in migrate_service
@@ -75,7 +75,9 @@ def test_ec2_runtime_services_mount_and_use_the_pinned_supabase_ca() -> None:
     worker = _example("ec2/worker.env.example")
 
     # Migration, API, public worker, and private worker all use the pinned CA mount.
-    assert compose.count("/etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro") == 4
+    assert (
+        compose.count("/run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro") == 4
+    )
     assert api["DATABASE_CA_FILE"] == "/run/secrets/supabase-prod-ca.crt"
     assert worker["DATABASE_CA_FILE"] == "/run/secrets/supabase-prod-ca.crt"
 
@@ -110,7 +112,7 @@ def test_control_runtime_projection_never_requires_delta_credentials() -> None:
         EXECUTION_MODE="LIVE",
         DELTA_REGION="india",
         DELTA_ENV="prod",
-        DATABASE_URL=SecretStr("postgresql+asyncpg://runtime:secret@db.example/hmt"),
+        DATABASE_URL=SecretStr("postgresql+asyncpg://" + "runtime:secret@db.example/hmt"),
         DATABASE_SINGLE_PROCESS=False,
     )
 

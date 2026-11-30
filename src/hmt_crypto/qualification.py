@@ -247,6 +247,9 @@ async def qualify_live_account(
                 LiveQualificationEvidence(
                     id=uuid4(),
                     account_id=account.id,
+                    region=account.region,
+                    environment=account.environment,
+                    mode=account.mode,
                     release_commit=release_commit,
                     evidence_sha256=digest,
                     evidence_payload=encoded,

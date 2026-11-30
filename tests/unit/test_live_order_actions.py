@@ -30,6 +30,9 @@ def _action(*, action: str = "CANCEL") -> LiveOrderAction:
     return LiveOrderAction(
         id=uuid4(),
         account_id=uuid4(),
+        region="india",
+        environment="prod",
+        mode="LIVE",
         created_by_user_id=uuid4(),
         idempotency_key=uuid4(),
         action=action,

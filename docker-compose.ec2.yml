@@ -32,7 +32,7 @@ services:
     env_file:
       - deploy/ec2/migration.env
     volumes:
-      - /etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
+      - /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m,noexec,nosuid,nodev
@@ -48,7 +48,7 @@ services:
     env_file:
       - deploy/ec2/api.env
     volumes:
-      - /etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
+      - /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
     environment:
       HMT_API_BIND_HOST: 0.0.0.0
       HMT_API_BIND_PORT: "8000"
@@ -91,7 +91,7 @@ services:
       HMT_WORKER_KIND: market
       HMT_REDIS_URL: redis://redis:6379/0
     volumes:
-      - /etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
+      - /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -120,7 +120,7 @@ services:
       HMT_PRIVATE_INTERVAL_SECONDS: "30"
       HMT_PRIVATE_LEASE_SECONDS: "90"
     volumes:
-      - /etc/hmt/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
+      - /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -121,18 +121,19 @@ FROM hmt_crypto.purge_expired_audit_payload(
 );
 ```
 
-It is `SECURITY INVOKER`, accepts only the exact role name
-`hmt_audit_retention`, locks one expired payload, samples database time after the
-lock, appends immutable `MAINTENANCE_ROOT` and `PAYLOAD_PURGED` evidence, deletes
-that one payload, and returns the safe receipt shape already defined by the
-Python contract. It has no caller-supplied actor, time, payload, or event IDs.
+It is `SECURITY DEFINER`, owned by the migration owner, has a fixed
+`search_path = pg_catalog`, and accepts only the catalog-resolved EXECUTE grant.
+It atomically deletes exactly one expired payload, appends immutable
+`MAINTENANCE_ROOT` and `PAYLOAD_PURGED` evidence, and returns the safe receipt
+shape already defined by the Python contract. It has no caller-supplied actor,
+time, payload, or event IDs.
 
-Because `SECURITY DEFINER` is intentionally forbidden, the dedicated retention
-role necessarily needs the underlying `SELECT`, `INSERT`, and `DELETE`
-privileges used by the function. That role must therefore be a trusted,
-non-browser, non-runtime operator role with no login except through the isolated
-retention job. Do not grant payload `DELETE` or audit-event `INSERT` to the main
-worker. Owner access remains an operational trust boundary and must be audited.
+The dedicated `hmt_audit_retention` NOLOGIN role needs EXECUTE only; it must not
+receive direct `UPDATE`, `INSERT`, or `DELETE` privileges on audit rows. A future
+isolated retention job needs a distinct login identity and only the minimum
+ability to assume this role and discover expired payload identifiers. Do not
+grant retention membership or audit mutation privileges to `hmt_crypto_app`.
+Owner access remains an operational trust boundary and must be audited.
 
 ## Supabase CLI gate
 

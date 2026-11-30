@@ -8,6 +8,7 @@ import json
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Self
 from uuid import UUID, uuid4
 
@@ -27,16 +28,12 @@ from hmt_crypto.api.settings import ControlRuntimeSettings
 from hmt_crypto.config import DeltaEnvironment, DeltaRegion, ExecutionMode
 from hmt_crypto.exchange.delta.signer import DeltaSigner
 from hmt_crypto.fast_path import ACCOUNT_CHANNEL, ORDER_CHANNEL, publish_json, wait_for_message
-from hmt_crypto.live_qualification_policy import (
-    LIVE_QUALIFICATION_MIN_MINUTES,
-    LIVE_RECONCILIATION_EVIDENCE_INTERVAL_SECONDS,
-)
+from hmt_crypto.live_qualification_policy import LIVE_RECONCILIATION_EVIDENCE_INTERVAL_SECONDS
 from hmt_crypto.logging import get_logger
 from hmt_crypto.persistence.db import Database
 from hmt_crypto.persistence.models import (
     Account,
     AccountLiveControl,
-    AccountRiskPolicy,
     CatalogueProduct,
     CatalogueSnapshot,
     CredentialSecretReference,
@@ -44,9 +41,6 @@ from hmt_crypto.persistence.models import (
     LiveOrderIntent,
     LiveOrderSubmission,
     LiveQualificationEvidence,
-    MarketQuote,
-    PlatformAuditEvent,
-    PlatformLiveControl,
     PrivateReconciliationSnapshot,
     PrivateStreamEvidence,
     PrivateWorkerLease,
@@ -105,285 +99,6 @@ class _Claim:
     secret_arn: str
     generation: int
     product_ids: frozenset[int]
-
-
-async def _auto_activate_healthy_account(
-    database: Database,
-    process: PrivateWorkerSettings,
-    claim: _Claim,
-    execution: LiveExecutionSettings,
-) -> str:
-    """Qualify and open a healthy account without weakening emergency controls."""
-    if process.read_only or not execution.enabled:
-        return "deployment_locked"
-    now = datetime.now(UTC)
-    binding_payload: str | None = None
-    async with database.transaction() as session:
-        account = await session.get(Account, claim.account_id)
-        lease = await session.scalar(
-            select(PrivateWorkerLease).where(
-                PrivateWorkerLease.account_id == claim.account_id,
-                PrivateWorkerLease.owner_id == process.owner_id,
-                PrivateWorkerLease.generation == claim.generation,
-                PrivateWorkerLease.credential_version == claim.credential_version,
-                PrivateWorkerLease.lease_until > now,
-            )
-        )
-        control = await session.scalar(
-            select(AccountLiveControl)
-            .where(AccountLiveControl.account_id == claim.account_id)
-            .with_for_update()
-        )
-        global_control = await session.get(PlatformLiveControl, "global", with_for_update=True)
-        if account is None or control is None or global_control is None:
-            return "live_control_unavailable"
-        if account.environment != "prod" or account.mode != "LIVE":
-            return "account_not_live"
-        if control.credential_state != "verified" or lease is None:
-            return "worker_or_credential_not_ready"
-        snapshot = await session.scalar(
-            select(PrivateReconciliationSnapshot)
-            .options(
-                load_only(
-                    PrivateReconciliationSnapshot.id,
-                    PrivateReconciliationSnapshot.observed_at,
-                    PrivateReconciliationSnapshot.credential_version,
-                    PrivateReconciliationSnapshot.outcome,
-                    PrivateReconciliationSnapshot.complete,
-                    PrivateReconciliationSnapshot.worker_owner_id,
-                    PrivateReconciliationSnapshot.worker_generation,
-                )
-            )
-            .where(
-                PrivateReconciliationSnapshot.account_id == claim.account_id,
-                PrivateReconciliationSnapshot.outcome == "ready",
-                PrivateReconciliationSnapshot.complete.is_(True),
-                PrivateReconciliationSnapshot.worker_owner_id == process.owner_id,
-                PrivateReconciliationSnapshot.worker_generation == claim.generation,
-                PrivateReconciliationSnapshot.credential_version == claim.credential_version,
-                PrivateReconciliationSnapshot.observed_at >= now - timedelta(seconds=60),
-            )
-            .order_by(desc(PrivateReconciliationSnapshot.observed_at))
-            .limit(1)
-        )
-        if snapshot is None:
-            return "reconciliation_stale"
-        streams = list(
-            await session.scalars(
-                select(PrivateStreamEvidence).where(
-                    PrivateStreamEvidence.account_id == claim.account_id,
-                    PrivateStreamEvidence.worker_owner_id == process.owner_id,
-                    PrivateStreamEvidence.worker_generation == claim.generation,
-                    PrivateStreamEvidence.credential_version == claim.credential_version,
-                    PrivateStreamEvidence.observed_at >= now - timedelta(seconds=45),
-                    PrivateStreamEvidence.state.in_(("snapshot", "live")),
-                )
-            )
-        )
-        if {row.channel for row in streams} != {
-            "orders",
-            "positions",
-            "margins",
-            "v2/user_trades",
-        }:
-            return "private_stream_stale"
-        risk = await session.scalar(
-            select(AccountRiskPolicy).where(AccountRiskPolicy.account_id == claim.account_id)
-        )
-        if risk is None:
-            return "risk_policy_missing"
-        if not risk.auto_activation_enabled:
-            return "automatic_activation_disabled"
-        if control.emergency_disabled or global_control.emergency_disabled:
-            return "emergency_disabled"
-        if risk.product_scope_mode == "ALL_SUPPORTED":
-            catalogue = await session.scalar(
-                select(CatalogueSnapshot)
-                .where(
-                    CatalogueSnapshot.region == account.region,
-                    CatalogueSnapshot.environment == account.environment,
-                    CatalogueSnapshot.fresh_until > now,
-                )
-                .order_by(desc(CatalogueSnapshot.validated_at))
-                .limit(1)
-            )
-            if catalogue is None:
-                return "catalogue_not_ready"
-            rows = list(
-                await session.scalars(
-                    select(CatalogueProduct).where(CatalogueProduct.snapshot_id == catalogue.id)
-                )
-            )
-            product_ids = {
-                row.product_id
-                for row in rows
-                if row.to_product().contract_type.value in ("perpetual_futures", "futures")
-                and row.to_product().notional_type.value == "vanilla"
-                and not row.to_product().is_quanto
-                and row.to_product().quoting_asset.symbol == "USD"
-                and row.to_product().contract_unit_currency
-                == row.to_product().underlying_asset.symbol
-                and row.to_product().state.value == "live"
-                and row.to_product().trading_status.value == "operational"
-                and not row.to_product().only_reduce_only_orders_allowed
-            }
-            rendered_scope = json.dumps(sorted(product_ids))
-            if risk.allowed_product_ids != rendered_scope:
-                risk.allowed_product_ids = rendered_scope
-                risk.version += 1
-                risk.updated_at = now
-        else:
-            try:
-                product_ids = {int(value) for value in json.loads(risk.allowed_product_ids)}
-            except (TypeError, ValueError):
-                return "risk_product_scope_invalid"
-        if not product_ids:
-            return "risk_product_scope_empty"
-        quotes = list(
-            await session.scalars(
-                select(MarketQuote).where(
-                    MarketQuote.region == account.region,
-                    MarketQuote.environment == account.environment,
-                    MarketQuote.product_id.in_(product_ids),
-                    MarketQuote.observed_at >= now - timedelta(seconds=30),
-                )
-            )
-        )
-        if {row.product_id for row in quotes} != product_ids:
-            return "quote_stale"
-        uncertain_submission = await session.scalar(
-            select(LiveOrderSubmission.id)
-            .join(LiveOrderIntent, LiveOrderIntent.id == LiveOrderSubmission.intent_id)
-            .where(
-                LiveOrderSubmission.account_id == claim.account_id,
-                LiveOrderSubmission.status == "UNCERTAIN",
-                LiveOrderIntent.hidden_at.is_(None),
-            )
-            .limit(1)
-        )
-        uncertain_action = await session.scalar(
-            select(LiveOrderAction.id)
-            .where(
-                LiveOrderAction.account_id == claim.account_id,
-                LiveOrderAction.status == "UNCERTAIN",
-            )
-            .limit(1)
-        )
-        if uncertain_submission is not None or uncertain_action is not None:
-            return "uncertain_operations_unresolved"
-        if LIVE_QUALIFICATION_MIN_MINUTES:
-            override_details = json.dumps(
-                {"qualificationMinMinutes": LIVE_QUALIFICATION_MIN_MINUTES},
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-            override_audit_id = await session.scalar(
-                select(PlatformAuditEvent.id)
-                .where(
-                    PlatformAuditEvent.action == "QUALIFICATION_POLICY_OVERRIDE_APPLIED",
-                    PlatformAuditEvent.target_type == "account",
-                    PlatformAuditEvent.target_id == str(claim.account_id),
-                    PlatformAuditEvent.details == override_details,
-                )
-                .limit(1)
-            )
-            if override_audit_id is None:
-                session.add(
-                    PlatformAuditEvent(
-                        id=uuid4(),
-                        actor_user_id=None,
-                        action="QUALIFICATION_POLICY_OVERRIDE_APPLIED",
-                        target_type="account",
-                        target_id=str(claim.account_id),
-                        outcome="SUCCEEDED",
-                        request_id=str(uuid4()),
-                        details=override_details,
-                        occurred_at=now,
-                    )
-                )
-            window_start = now - timedelta(minutes=LIVE_QUALIFICATION_MIN_MINUTES)
-            old_snapshot = await session.scalar(
-                select(PrivateReconciliationSnapshot.id)
-                .where(
-                    PrivateReconciliationSnapshot.account_id == claim.account_id,
-                    PrivateReconciliationSnapshot.worker_generation == claim.generation,
-                    PrivateReconciliationSnapshot.credential_version == claim.credential_version,
-                    PrivateReconciliationSnapshot.outcome == "ready",
-                    PrivateReconciliationSnapshot.complete.is_(True),
-                    PrivateReconciliationSnapshot.observed_at <= window_start,
-                )
-                .limit(1)
-            )
-            if old_snapshot is None:
-                return "qualification_window_incomplete"
-        binding_payload = json.dumps(
-            {
-                "accountId": str(account.id),
-                "credentialVersion": claim.credential_version,
-                "environment": account.environment,
-                "region": account.region,
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        digest = hashlib.sha256(binding_payload.encode("utf-8")).hexdigest()
-        evidence = await session.scalar(
-            select(LiveQualificationEvidence).where(
-                LiveQualificationEvidence.evidence_sha256 == digest,
-                LiveQualificationEvidence.status == "qualified",
-            )
-        )
-        if evidence is None:
-            session.add(
-                LiveQualificationEvidence(
-                    id=uuid4(),
-                    account_id=claim.account_id,
-                    release_commit="0" * 40,
-                    evidence_sha256=digest,
-                    evidence_payload=binding_payload,
-                    status="qualified",
-                    window_started_at=now - timedelta(minutes=LIVE_QUALIFICATION_MIN_MINUTES),
-                    window_completed_at=now,
-                    approved_by_user_id=None,
-                    approved_at=now,
-                    created_at=now,
-                )
-            )
-        emergency_lock = control.emergency_disabled or global_control.emergency_disabled
-        changed = not control.exits_enabled
-        control.exits_enabled = True
-        if not emergency_lock:
-            changed = changed or not control.entries_enabled or not global_control.entries_enabled
-            control.entries_enabled = True
-            global_control.entries_enabled = True
-            global_control.reason = "automatic healthy activation"
-            global_control.updated_at = now
-        control.updated_at = now
-        if changed or evidence is None:
-            session.add(
-                PlatformAuditEvent(
-                    id=uuid4(),
-                    actor_user_id=None,
-                    action="AUTOMATIC_LIVE_ACTIVATION",
-                    target_type="account",
-                    target_id=str(claim.account_id),
-                    outcome="SUCCEEDED",
-                    request_id=str(uuid4()),
-                    details=json.dumps(
-                        {
-                            "emergencyEntryLockPreserved": emergency_lock,
-                            "qualificationMinMinutes": LIVE_QUALIFICATION_MIN_MINUTES,
-                        },
-                        separators=(",", ":"),
-                        sort_keys=True,
-                    ),
-                    occurred_at=now,
-                )
-            )
-    if not changed and evidence is not None:
-        return "already_active"
-    return "exits_opened" if emergency_lock else "gates_opened"
 
 
 async def _claim(
@@ -455,6 +170,9 @@ async def _claim(
             lease = PrivateWorkerLease(
                 id=uuid4(),
                 account_id=account_id,
+                region=account.region,
+                environment=account.environment,
+                mode=account.mode,
                 owner_id=process.owner_id,
                 credential_version=account.current_credential_version,
                 generation=1,
@@ -549,6 +267,9 @@ async def _publish(
                 PrivateReconciliationSnapshot(
                     id=uuid4(),
                     account_id=claim.account_id,
+                    region=account.region,
+                    environment=account.environment,
+                    mode=account.mode,
                     credential_version=claim.credential_version,
                     request_id=uuid4(),
                     balance_count=evidence.balance_count,
@@ -760,9 +481,7 @@ async def _recover_live_submission(
         await adapter.aclose()
 
 
-async def _publish_private_stream_update(
-    account_id: UUID, update: dict[str, object]
-) -> None:
+async def _publish_private_stream_update(account_id: UUID, update: dict[str, object]) -> None:
     """Wake recovery and push a compact venue-confirmed account delta."""
     payload = {
         "accountId": str(account_id),
@@ -927,6 +646,9 @@ async def run_private_worker(
     execution_task: asyncio.Task[None] | None = None
     next_retention_at = 0.0
     logger.info("private_worker_started", owner_id=str(process.owner_id))
+    from hmt_crypto.risk_operations import log_risk_configuration
+
+    log_risk_configuration("worker", logger)
     try:
         if not process.read_only and execution.enabled:
             execution_task = asyncio.create_task(
@@ -1007,12 +729,8 @@ async def run_private_worker(
                                             api_key=api_key,
                                             api_secret=api_secret,
                                             stop=stop,
-                                            publish_update=(
-                                                lambda update, account_id=claim.account_id: (
-                                                    _publish_private_stream_update(
-                                                        account_id, update
-                                                    )
-                                                )
+                                            publish_update=partial(
+                                                _publish_private_stream_update, claim.account_id
                                             ),
                                         )
                                     )
@@ -1044,18 +762,6 @@ async def run_private_worker(
                                     account_id=str(account_id),
                                     generation=claim.generation,
                                 )
-                                activation = await _auto_activate_healthy_account(
-                                    database,
-                                    process,
-                                    claim,
-                                    execution,
-                                )
-                                if activation in {"gates_opened", "exits_opened"}:
-                                    logger.info(
-                                        "automatic_live_activation",
-                                        account_id=str(account_id),
-                                        outcome=activation,
-                                    )
                                 if process.read_only:
                                     continue
                                 stage = "gtt"
@@ -1187,11 +893,11 @@ async def run_private_worker(
                 done, pending = await asyncio.wait(
                     {wake, stopped}, return_when=asyncio.FIRST_COMPLETED
                 )
-                for task in pending:
-                    task.cancel()
+                for pending_task in pending:
+                    pending_task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
-                for task in done:
-                    await task
+                for completed_task in done:
+                    await completed_task
             except asyncio.CancelledError:
                 raise
             except Exception:
