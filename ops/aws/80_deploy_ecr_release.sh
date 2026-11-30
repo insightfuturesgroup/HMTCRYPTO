@@ -65,6 +65,7 @@ image_head=$(docker run --rm --entrypoint alembic "$api_image" heads 2>/dev/null
   | awk 'NR==1 {print $1}')
 [[ "$image_head" =~ ^[a-z0-9_]+$ ]] || { echo 'STOP: image migration head unavailable'; exit 1; }
 database_current=$(docker run --rm \
+  --network host \
   --env-file "$config/migration.env" \
   -v /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
   --entrypoint alembic "$api_image" current 2>/dev/null \

@@ -55,6 +55,7 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
 def test_server_deploy_is_migration_free_and_has_rollback() -> None:
     source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
     assert '--entrypoint alembic "$api_image" current' in source
+    assert '--network host \\\n  --env-file "$config/migration.env"' in source
     assert "alembic upgrade" not in source
     assert "database revision does not match image head; no migration run" in source
     assert "rollback()" in source
