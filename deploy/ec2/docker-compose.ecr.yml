@@ -1,0 +1,9 @@
+services:
+  api:
+    image: ${HMT_API_IMAGE:?set digest-pinned HMT_API_IMAGE}
+  worker:
+    image: ${HMT_WORKER_IMAGE:?set digest-pinned HMT_WORKER_IMAGE}
+  private-worker:
+    image: ${HMT_WORKER_IMAGE:?set digest-pinned HMT_WORKER_IMAGE}
+  ui:
+    image: ${HMT_UI_IMAGE:?set digest-pinned HMT_UI_IMAGE}
