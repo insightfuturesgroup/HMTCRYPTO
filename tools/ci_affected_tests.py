@@ -48,7 +48,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True)
     args = parser.parse_args()
-    full, reason = requires_full_suite(changed_paths(args.base))
+    try:
+        if not args.base or set(args.base) == {"0"}:
+            raise ValueError("missing diff base")
+        full, reason = requires_full_suite(changed_paths(args.base))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        full, reason = True, "diff unavailable; complete offline fallback required"
     print(f"mode={'full' if full else 'affected'}")
     print(f"reason={reason}")
     return 0
