@@ -831,9 +831,9 @@ def test_migration_security_and_downgrade_contracts_on_disposable_postgres(
     migration_acceptance_ca: None,
 ) -> None:
     url = _acceptance_url()
-    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(False))
     runtime_url = url.set(username="hmt_runtime_acceptance", password="unused-runtime-secret")
-    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(False))
     config = Config(str(ROOT / "alembic.ini"))
     retention_role_created = False
     try:
@@ -875,9 +875,9 @@ def test_phase32_foreign_key_actions_upgrade_and_downgrade_on_disposable_postgre
     migration_acceptance_ca: None,
 ) -> None:
     url = _acceptance_url()
-    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(False))
     runtime_url = url.set(username="hmt_runtime_acceptance", password="unused-runtime-secret")
-    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(False))
     config = Config(str(ROOT / "alembic.ini"))
     prior_cascades = {
         "crypto_contract_settings_account_id_fkey",
@@ -917,9 +917,9 @@ def test_phase36_normalizes_and_forbids_automatic_activation_on_disposable_postg
     migration_acceptance_ca: None,
 ) -> None:
     url = _acceptance_url()
-    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(False))
     runtime_url = url.set(username="hmt_runtime_acceptance", password="unused-runtime-secret")
-    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(hide_password=False))
+    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(False))
     config = Config(str(ROOT / "alembic.ini"))
     try:
         command.upgrade(config, "phase35_account_scope_v1")

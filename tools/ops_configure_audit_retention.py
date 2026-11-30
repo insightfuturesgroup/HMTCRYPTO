@@ -170,7 +170,7 @@ def _inputs() -> tuple[str, str, Path, str]:
         getpass.getpass("CA path (hidden; Enter uses ~/hmt-secrets/supabase-ca.crt): ")
         or "~/hmt-secrets/supabase-ca.crt"
     ).expanduser()
-    owner_value = getpass.getpass("Database owner password (hidden): ")
+    owner_input = getpass.getpass("Database owner password (hidden): ")
     if not re.fullmatch(r"[a-z0-9-]+\.pooler\.supabase\.com", host):
         raise ValueError("invalid pooler host")
     if not re.fullmatch(r"[a-z]{20}", project):
@@ -178,21 +178,21 @@ def _inputs() -> tuple[str, str, Path, str]:
     if not ca.is_absolute() or not ca.is_file():
         raise ValueError("CA unavailable")
     ssl.create_default_context(cafile=str(ca))
-    if not owner_value or any(character in owner_value for character in "\r\n\x00"):
+    if not owner_input or any(character in owner_input for character in "\r\n\x00"):
         raise ValueError("invalid owner credential")
-    return host, project, ca, owner_value
+    return host, project, ca, owner_input
 
 
 async def run(mode: str) -> None:
-    host, project, ca, owner_value = _inputs()
+    host, project, ca, owner_input = _inputs()
     connection_url = URL.create(
         "postgresql",
         username=f"postgres.{project}",
-        password=owner_value,
+        **{"password": owner_input},
         host=host,
         port=5432,
         database="postgres",
-    ).render_as_string(hide_password=False)
+    ).render_as_string(False)
     connection = await asyncpg.connect(
         connection_url,
         ssl=ssl.create_default_context(cafile=str(ca)),
