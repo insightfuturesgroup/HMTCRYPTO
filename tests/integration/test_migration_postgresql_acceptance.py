@@ -45,6 +45,9 @@ DOWNGRADE_ENV = "HMT_CRYPTO_ALLOW_EMPTY_DOWNGRADE"
 DOWNGRADE_ACK = "I_ACKNOWLEDGE_EMPTY_DEV_DATABASE"
 ROOT = Path(__file__).resolve().parents[2]
 PROBE_SNAPSHOT_ID = UUID("00000000-0000-0000-0000-00000000a001")
+MANUAL_ACTIVATION_USER_ID = UUID("00000000-0000-0000-0000-00000000c001")
+MANUAL_ACTIVATION_ACCOUNT_ID = UUID("00000000-0000-0000-0000-00000000c002")
+MANUAL_ACTIVATION_POLICY_ID = UUID("00000000-0000-0000-0000-00000000c003")
 
 
 @pytest.fixture
@@ -501,6 +504,93 @@ async def _delete_data_bearing_probe(url: URL) -> None:
         await engine.dispose()
 
 
+async def _insert_legacy_auto_activation_policy(url: URL) -> None:
+    engine = create_async_engine(
+        url, hide_parameters=True, connect_args=migration_connect_args(url)
+    )
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO hmt_crypto.platform_users ("
+                    "id, auth_user_id, email, full_name, role, status, "
+                    "password_change_required, created_at, updated_at"
+                    ") VALUES ("
+                    ":user_id, :user_id, 'manual-activation@example.invalid', "
+                    "'Manual Activation Probe', 'admin', 'active', false, now(), now())"
+                ),
+                {"user_id": MANUAL_ACTIVATION_USER_ID},
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO hmt_crypto.accounts ("
+                    "id, region, environment, mode, profile_name, version, created_at, updated_at"
+                    ") VALUES ("
+                    ":account_id, 'india', 'prod', 'LIVE', 'manual-activation-probe', "
+                    "1, now(), now())"
+                ),
+                {"account_id": MANUAL_ACTIVATION_ACCOUNT_ID},
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO hmt_crypto.account_risk_policies ("
+                    "id, account_id, region, environment, mode, max_order_notional, "
+                    "max_position_notional, max_daily_loss, max_open_orders, "
+                    "max_inflight_signals, limit_currency, usd_inr_rate, "
+                    "max_order_limit_inr, max_position_limit_inr, max_daily_loss_limit_inr, "
+                    "allowed_product_ids, product_scope_mode, enabled, auto_activation_enabled, "
+                    "updated_by_user_id, version, created_at, updated_at"
+                    ") VALUES ("
+                    ":policy_id, :account_id, 'india', 'prod', 'LIVE', 50, 100, 20, 5, 5, "
+                    "'INR', 100, 5000, 10000, 2000, '[27]', 'SELECTED', true, true, "
+                    ":user_id, 1, now(), now())"
+                ),
+                {
+                    "policy_id": MANUAL_ACTIVATION_POLICY_ID,
+                    "account_id": MANUAL_ACTIVATION_ACCOUNT_ID,
+                    "user_id": MANUAL_ACTIVATION_USER_ID,
+                },
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _auto_activation_enabled(url: URL) -> bool:
+    engine = create_async_engine(
+        url, hide_parameters=True, connect_args=migration_connect_args(url)
+    )
+    try:
+        async with engine.connect() as connection:
+            return bool(
+                await connection.scalar(
+                    text(
+                        "SELECT auto_activation_enabled "
+                        "FROM hmt_crypto.account_risk_policies WHERE id=:policy_id"
+                    ),
+                    {"policy_id": MANUAL_ACTIVATION_POLICY_ID},
+                )
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _set_auto_activation(url: URL, *, enabled: bool) -> None:
+    engine = create_async_engine(
+        url, hide_parameters=True, connect_args=migration_connect_args(url)
+    )
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "UPDATE hmt_crypto.account_risk_policies "
+                    "SET auto_activation_enabled=:enabled WHERE id=:policy_id"
+                ),
+                {"enabled": enabled, "policy_id": MANUAL_ACTIVATION_POLICY_ID},
+            )
+    finally:
+        await engine.dispose()
+
+
 def _row_values(row: Any) -> dict[str, object]:
     return {column.name: getattr(row, column.name) for column in row.__table__.columns}
 
@@ -765,7 +855,7 @@ def test_migration_security_and_downgrade_contracts_on_disposable_postgres(
             False,
             True,
             True,
-            "phase35_account_scope_v1",
+            "phase36_manual_activation_v1",
             0,
             0,
         )
@@ -817,5 +907,32 @@ def test_phase32_foreign_key_actions_upgrade_and_downgrade_on_disposable_postgre
         command.upgrade(config, "phase32_restrict_foreign_keys_v1")
         assert asyncio.run(_version(url)) == "phase32_restrict_foreign_keys_v1"
         assert asyncio.run(_platform_session_exists(url, session_id))
+    finally:
+        asyncio.run(_drop_disposable_objects(url, drop_retention_role=False))
+
+
+@pytest.mark.integration
+def test_phase36_normalizes_and_forbids_automatic_activation_on_disposable_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+    migration_acceptance_ca: None,
+) -> None:
+    url = _acceptance_url()
+    monkeypatch.setenv("DATABASE_MIGRATION_URL", url.render_as_string(hide_password=False))
+    runtime_url = url.set(username="hmt_runtime_acceptance", password="unused-runtime-secret")
+    monkeypatch.setenv("DATABASE_URL", runtime_url.render_as_string(hide_password=False))
+    config = Config(str(ROOT / "alembic.ini"))
+    try:
+        command.upgrade(config, "phase35_account_scope_v1")
+        asyncio.run(_insert_legacy_auto_activation_policy(url))
+        assert asyncio.run(_auto_activation_enabled(url)) is True
+
+        command.upgrade(config, "phase36_manual_activation_v1")
+        assert asyncio.run(_auto_activation_enabled(url)) is False
+        with pytest.raises(DBAPIError):
+            asyncio.run(_set_auto_activation(url, enabled=True))
+
+        command.downgrade(config, "phase35_account_scope_v1")
+        asyncio.run(_set_auto_activation(url, enabled=True))
+        assert asyncio.run(_auto_activation_enabled(url)) is True
     finally:
         asyncio.run(_drop_disposable_objects(url, drop_retention_role=False))

@@ -867,6 +867,7 @@ class AccountRiskPolicy(RequiredAccountScope, Base):
         CheckConstraint("max_inflight_signals >= 1", name="max_inflight_signals_pos"),
         CheckConstraint("usd_inr_rate > 0", name="usd_inr_rate_pos"),
         CheckConstraint("limit_currency = 'INR'", name="limit_currency_inr"),
+        CheckConstraint("auto_activation_enabled = false", name="auto_activation_disabled"),
         CheckConstraint("version >= 1", name="version_pos"),
         UniqueConstraint("account_id", name="uq_account_risk_policies_account"),
         Index("ix_account_risk_policies_updated_by", "updated_by_user_id"),

@@ -14,7 +14,7 @@ from typing import Any
 import asyncpg
 from sqlalchemy.engine import URL
 
-EXPECTED_HEAD = "phase35_account_scope_v1"
+EXPECTED_HEAD = "phase36_manual_activation_v1"
 EXPECTED_FKS = 189
 VERSION_TABLE = "public.hmt_crypto_alembic_version"
 FUNCTIONS = (
