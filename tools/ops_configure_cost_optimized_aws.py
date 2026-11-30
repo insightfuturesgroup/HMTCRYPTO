@@ -20,7 +20,8 @@ STACK_NAME = "hmt-cost-optimized-runtime"
 REPOSITORIES = ("hmt-crypto-api", "hmt-crypto-worker", "hmt-crypto-ui")
 SCHEDULES = ("hmt-weekday-start-0900-ist", "hmt-weekday-stop-2000-ist")
 GITHUB_REPOSITORY = "insightfuturesgroup/HMTCRYPTO"
-GITHUB_ENVIRONMENT = "production-images"
+GITHUB_BUILD_ENVIRONMENT = "production-images"
+GITHUB_DEPLOY_ENVIRONMENT = "production-deploy"
 OIDC_URL = "token.actions.githubusercontent.com"
 TEMPLATE = Path(__file__).resolve().parents[1] / "deploy/aws/cost-optimized-ecr-scheduler.yml"
 
@@ -44,6 +45,10 @@ def _template_contract(source: str) -> bool:
         "EncryptionType: AES256",
         '"countNumber":3',
         "repo:${GitHubOrganization}/${GitHubRepository}:environment:production-images",
+        "repo:${GitHubOrganization}/${GitHubRepository}:environment:production-deploy",
+        "Type: AWS::SSM::Document",
+        "hmt-deploy-immutable-release",
+        "ssm:SendCommand",
         "ecr:GetAuthorizationToken",
         "ec2:StartInstances",
         "ec2:StopInstances",
@@ -52,7 +57,7 @@ def _template_contract(source: str) -> bool:
         "ScheduleExpressionTimezone: !Ref ScheduleTimezone",
         "MaximumRetryAttempts: 2",
     )
-    forbidden = ("ec2:TerminateInstances", "ecr:*", 'Action: "*"')
+    forbidden = ("ec2:TerminateInstances", "ecr:*", "ssm:*", 'Action: "*"')
     return all(item in source for item in required) and not any(
         item in source for item in forbidden
     )
@@ -228,29 +233,23 @@ def _run(command: list[str], *, input_text: str | None = None) -> None:
         raise OperatorFailure("GitHub environment configuration")
 
 
-def _configure_github(outputs: dict[str, str]) -> None:
-    expected = {
-        "AWS_REGION": REGION,
-        "AWS_ROLE_TO_ASSUME": outputs.get("GitHubBuildRoleArn", ""),
-        "ECR_API_REPOSITORY": outputs.get("ApiRepositoryName", ""),
-        "ECR_WORKER_REPOSITORY": outputs.get("WorkerRepositoryName", ""),
-        "ECR_UI_REPOSITORY": outputs.get("UiRepositoryName", ""),
-    }
-    if not all(expected.values()):
-        raise OperatorFailure("stack outputs")
+def _put_environment(name: str) -> None:
     _run(
         [
             "gh",
             "api",
             "--method",
             "PUT",
-            f"repos/{GITHUB_REPOSITORY}/environments/{GITHUB_ENVIRONMENT}",
+            f"repos/{GITHUB_REPOSITORY}/environments/{name}",
             "--input",
             "-",
         ],
         input_text=json.dumps({"wait_timer": 0}),
     )
-    for name, value in expected.items():
+
+
+def _set_environment_variables(environment: str, values: dict[str, str]) -> None:
+    for name, value in values.items():
         _run(
             [
                 "gh",
@@ -260,10 +259,44 @@ def _configure_github(outputs: dict[str, str]) -> None:
                 "--repo",
                 GITHUB_REPOSITORY,
                 "--env",
-                GITHUB_ENVIRONMENT,
+                environment,
             ],
             input_text=value,
         )
+
+
+def _configure_github(outputs: dict[str, str], instance_id: str) -> None:
+    build_values = {
+        "AWS_REGION": REGION,
+        "AWS_ROLE_TO_ASSUME": outputs.get("GitHubBuildRoleArn", ""),
+        "ECR_API_REPOSITORY": outputs.get("ApiRepositoryName", ""),
+        "ECR_WORKER_REPOSITORY": outputs.get("WorkerRepositoryName", ""),
+        "ECR_UI_REPOSITORY": outputs.get("UiRepositoryName", ""),
+    }
+    deploy_values = {
+        "AWS_REGION": REGION,
+        "AWS_DEPLOY_ROLE_TO_ASSUME": outputs.get("GitHubDeployRoleArn", ""),
+        "HMT_DEPLOY_DOCUMENT": outputs.get("DeployDocumentName", ""),
+    }
+    if not all(build_values.values()) or not all(deploy_values.values()):
+        raise OperatorFailure("stack outputs")
+    for environment in (GITHUB_BUILD_ENVIRONMENT, GITHUB_DEPLOY_ENVIRONMENT):
+        _put_environment(environment)
+    _set_environment_variables(GITHUB_BUILD_ENVIRONMENT, build_values)
+    _set_environment_variables(GITHUB_DEPLOY_ENVIRONMENT, deploy_values)
+    _run(
+        [
+            "gh",
+            "secret",
+            "set",
+            "HMT_INSTANCE_ID",
+            "--repo",
+            GITHUB_REPOSITORY,
+            "--env",
+            GITHUB_DEPLOY_ENVIRONMENT,
+        ],
+        input_text=instance_id,
+    )
 
 
 def _verify_ecr(ecr: Any) -> bool:
@@ -305,16 +338,16 @@ def _verify_schedules(scheduler: Any, expected_state: str) -> bool:
     return True
 
 
-def _verify_github() -> bool:
+def _environment_names(kind: str, environment: str) -> set[str]:
     result = subprocess.run(
         [
             "gh",
-            "variable",
+            kind,
             "list",
             "--repo",
             GITHUB_REPOSITORY,
             "--env",
-            GITHUB_ENVIRONMENT,
+            environment,
             "--json",
             "name",
         ],
@@ -324,15 +357,31 @@ def _verify_github() -> bool:
         check=False,
     )
     if result.returncode:
-        return False
-    names = {item.get("name") for item in json.loads(result.stdout)}
-    return {
-        "AWS_REGION",
-        "AWS_ROLE_TO_ASSUME",
-        "ECR_API_REPOSITORY",
-        "ECR_WORKER_REPOSITORY",
-        "ECR_UI_REPOSITORY",
-    } <= names
+        return set()
+    return {item.get("name") for item in json.loads(result.stdout)}
+
+
+def _verify_github() -> bool:
+    build_names = _environment_names("variable", GITHUB_BUILD_ENVIRONMENT)
+    deploy_names = _environment_names("variable", GITHUB_DEPLOY_ENVIRONMENT)
+    secret_names = _environment_names("secret", GITHUB_DEPLOY_ENVIRONMENT)
+    return (
+        {
+            "AWS_REGION",
+            "AWS_ROLE_TO_ASSUME",
+            "ECR_API_REPOSITORY",
+            "ECR_WORKER_REPOSITORY",
+            "ECR_UI_REPOSITORY",
+        }
+        <= build_names
+        and {
+            "AWS_REGION",
+            "AWS_DEPLOY_ROLE_TO_ASSUME",
+            "HMT_DEPLOY_DOCUMENT",
+        }
+        <= deploy_names
+        and {"HMT_INSTANCE_ID"} <= secret_names
+    )
 
 
 def _set_schedule_state(scheduler: Any, state: str) -> None:
@@ -416,11 +465,11 @@ def main() -> int:
                 print("STOP: no AWS change made")
                 return 1
             outputs = _deploy(cf, _parameters(instance_id, role_name, alert_email, provider_arn))
-            _configure_github(outputs)
+            _configure_github(outputs, instance_id)
             print("PASS: private immutable ECR repositories and lifecycle policy exact")
             print("PASS: least-privilege GitHub OIDC and EC2 pull access installed")
             print("PASS: weekday 09:00/20:00 Asia/Kolkata schedules and failure alert installed")
-            print("PASS: GitHub production-images environment variables installed")
+            print("PASS: GitHub build and automatic-deploy environments installed")
             print("ACTION: confirm the scheduler alert email subscription")
             return 0
         if args.disable_schedules or args.enable_schedules:
@@ -449,7 +498,7 @@ def main() -> int:
         print("PASS: AWS stack complete and reviewed resources exact")
         print("PASS: ECR encryption, immutability, scanning and retention exact")
         print("PASS: weekday schedules enabled at 09:00/20:00 Asia/Kolkata")
-        print("PASS: GitHub production-images variables present")
+        print("PASS: GitHub build/deploy variables and masked instance secret present")
         return 0
     except (
         BotoCoreError,

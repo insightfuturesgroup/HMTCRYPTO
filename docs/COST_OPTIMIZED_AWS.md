@@ -9,12 +9,17 @@ The reviewed stack creates or manages only:
 - three private AES-256 ECR repositories with immutable tags, basic scan-on-push and
   lifecycle retention of three tagged releases;
 - one GitHub OIDC publisher role scoped to those repositories;
+- one separate GitHub OIDC deploy role scoped to the existing instance and custom
+  immutable-release SSM document;
+- one custom SSM command document accepting only a reviewed SHA and digest image URIs;
 - one pull-only policy on the instance's existing role;
 - two EventBridge Scheduler schedules scoped to the existing instance;
 - one encrypted scheduler failure queue, email topic and failure alarm.
 
 It does not create another EC2 instance, change the Elastic IP, resize EC2, open a
-security group, deploy an image, or change a trading/dispatch gate.
+security group, run a migration, or change a trading/dispatch gate. After this stack is
+applied, a green `verify` push run on `main` automatically builds and deploys that exact
+SHA. If EC2 is stopped it is started and intentionally left running.
 
 ## Temporary AWS access
 
@@ -82,8 +87,10 @@ HMT_PYTHON_BIN=~/hmt-venv-3.13.10/bin/python \
 ```
 
 Type `APPLY` only after reviewing the fixed resource list above. CloudFormation may take
-several minutes. The tool also creates the GitHub `production-images` environment and
-sets only non-secret environment variables. Confirm the AWS SNS subscription email.
+several minutes. The tool creates the GitHub `production-images` and
+`production-deploy` environments. It sets non-secret variables and stores the instance
+identifier as a masked deploy-environment secret through standard input. Confirm the
+AWS SNS subscription email.
 
 VERIFY COMMAND:
 
@@ -93,7 +100,8 @@ HMT_PYTHON_BIN=~/hmt-venv-3.13.10/bin/python \
   --verify --temporary-credentials
 ```
 
-EXPECTED: stack, ECR policy, weekday schedule and GitHub-variable PASS lines. The tool
+EXPECTED: stack, ECR policy, deploy role/document, weekday schedule and GitHub-variable
+PASS lines. The tool
 never prints account IDs, ARNs, instance IDs, repository URLs or credential values.
 
 ## Seven-day sizing evidence

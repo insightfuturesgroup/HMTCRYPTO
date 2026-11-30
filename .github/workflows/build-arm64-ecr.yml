@@ -1,6 +1,10 @@
 name: build-arm64-ecr
 
 on:
+  workflow_run:
+    workflows: [verify]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_sha:
@@ -14,23 +18,39 @@ permissions:
   id-token: write
 
 concurrency:
-  group: arm64-production-images
+  group: arm64-production-release
   cancel-in-progress: false
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     environment: production-images
     runs-on: ubuntu-24.04
+    outputs:
+      release_sha: ${{ steps.release.outputs.sha }}
+      api_image: ${{ steps.manifest.outputs.api_image }}
+      worker_image: ${{ steps.manifest.outputs.worker_image }}
+      ui_image: ${{ steps.manifest.outputs.ui_image }}
     steps:
+      - id: release
+        env:
+          RELEASE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$RELEASE_SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-          ref: ${{ inputs.release_sha }}
+          ref: ${{ steps.release.outputs.sha }}
       - name: Admit reviewed main-branch commit and repository variables
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME }}
           ECR_API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
@@ -76,7 +96,7 @@ jobs:
           push: true
           provenance: true
           sbom: true
-          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_API_REPOSITORY }}:${{ inputs.release_sha }}
+          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_API_REPOSITORY }}:${{ steps.release.outputs.sha }}
       - id: worker
         name: Build and push worker
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -87,7 +107,7 @@ jobs:
           push: true
           provenance: true
           sbom: true
-          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_WORKER_REPOSITORY }}:${{ inputs.release_sha }}
+          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_WORKER_REPOSITORY }}:${{ steps.release.outputs.sha }}
       - id: ui
         name: Build and push UI
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -98,8 +118,9 @@ jobs:
           push: true
           provenance: true
           sbom: true
-          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_UI_REPOSITORY }}:${{ inputs.release_sha }}
-      - name: Write immutable image manifest
+          tags: ${{ steps.login.outputs.registry }}/${{ vars.ECR_UI_REPOSITORY }}:${{ steps.release.outputs.sha }}
+      - id: manifest
+        name: Write immutable image manifest
         env:
           REGISTRY: ${{ steps.login.outputs.registry }}
           API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
@@ -108,7 +129,7 @@ jobs:
           API_DIGEST: ${{ steps.api.outputs.digest }}
           WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
           UI_DIGEST: ${{ steps.ui.outputs.digest }}
-          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
           set -euo pipefail
           umask 077
@@ -123,9 +144,74 @@ jobs:
             printf 'HMT_UI_IMAGE=%s/%s@%s\n' "$REGISTRY" "$UI_REPOSITORY" "$UI_DIGEST"
           } > release/arm64-images.env
           sha256sum release/arm64-images.env > release/arm64-images.env.sha256
+          printf 'api_image=%s/%s@%s\n' "$REGISTRY" "$API_REPOSITORY" "$API_DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'worker_image=%s/%s@%s\n' "$REGISTRY" "$WORKER_REPOSITORY" "$WORKER_DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'ui_image=%s/%s@%s\n' "$REGISTRY" "$UI_REPOSITORY" "$UI_DIGEST" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: arm64-image-digests-${{ inputs.release_sha }}
+          name: arm64-image-digests-${{ steps.release.outputs.sha }}
           path: release/
           if-no-files-found: error
           retention-days: 30
+
+  deploy:
+    needs: build
+    environment: production-deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_TO_ASSUME }}
+          role-session-name: hmt-deploy-${{ github.run_id }}
+          mask-aws-account-id: true
+      - name: Start the reviewed instance and wait for SSM
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ secrets.HMT_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]]
+          state=$(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' --output text)
+          case "$state" in
+            stopped) aws ec2 start-instances --region "$AWS_REGION" --instance-ids "$INSTANCE_ID" >/dev/null ;;
+            pending|running) ;;
+            *) echo 'STOP: instance is not in a deployable state'; exit 1 ;;
+          esac
+          aws ec2 wait instance-running --region "$AWS_REGION" --instance-ids "$INSTANCE_ID"
+          for _ in {1..30}; do
+            ping=$(aws ssm describe-instance-information --region "$AWS_REGION" \
+              --filters "Key=InstanceIds,Values=$INSTANCE_ID" \
+              --query 'InstanceInformationList[0].PingStatus' --output text)
+            [[ "$ping" == Online ]] && exit 0
+            sleep 10
+          done
+          echo 'STOP: instance did not become SSM-online'; exit 1
+      - name: Deploy immutable release through the bounded document
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ secrets.HMT_INSTANCE_ID }}
+          DOCUMENT: ${{ vars.HMT_DEPLOY_DOCUMENT }}
+          RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
+          API_IMAGE: ${{ needs.build.outputs.api_image }}
+          WORKER_IMAGE: ${{ needs.build.outputs.worker_image }}
+          UI_IMAGE: ${{ needs.build.outputs.ui_image }}
+        run: |
+          set -euo pipefail
+          command_id=$(aws ssm send-command --region "$AWS_REGION" \
+            --document-name "$DOCUMENT" --instance-ids "$INSTANCE_ID" \
+            --parameters "ReleaseSha=$RELEASE_SHA,ApiImage=$API_IMAGE,WorkerImage=$WORKER_IMAGE,UiImage=$UI_IMAGE" \
+            --query 'Command.CommandId' --output text)
+          [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]]
+          for _ in {1..90}; do
+            status=$(aws ssm get-command-invocation --region "$AWS_REGION" \
+              --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || true)
+            case "$status" in
+              Success) echo 'PASS: immutable release deployed and verified'; exit 0 ;;
+              Failed|Cancelled|TimedOut|Cancelling) echo 'FAIL: bounded deployment command failed; server output suppressed'; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo 'FAIL: bounded deployment command timed out; server output suppressed'; exit 1

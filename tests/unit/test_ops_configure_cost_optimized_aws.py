@@ -23,6 +23,11 @@ def test_template_contract_is_private_least_privilege_and_pre_live_only() -> Non
     assert "AWS::EC2::VPCEndpoint" not in source
     assert "KMS::Key" not in source
     assert "State: ENABLED" in source
+    assert source.count("Type: AWS::SSM::Document") == 1
+    assert "environment:production-deploy" in source
+    assert "ssm:SendCommand" in source
+    assert "ssm:*" not in source
+    assert "ec2:TerminateInstances" not in source
 
 
 @pytest.mark.parametrize(
@@ -153,3 +158,32 @@ def test_operator_output_never_prints_aws_identifiers() -> None:
     assert "os.environ" not in source
     assert "export-credentials" in source
     assert '"aws_secret_access_key": key_material' in source
+    assert '"HMT_INSTANCE_ID"' in source
+    assert "input_text=instance_id" in source
+    assert "print(instance_id" not in source
+
+
+def test_github_configuration_separates_build_and_deploy(monkeypatch) -> None:
+    calls = []
+
+    def run(command, *, input_text=None):
+        calls.append((command, input_text))
+
+    monkeypatch.setattr(subject, "_run", run)
+    subject._configure_github(
+        {
+            "GitHubBuildRoleArn": "arn:aws:iam::123456789012:role/build",
+            "GitHubDeployRoleArn": "arn:aws:iam::123456789012:role/deploy",
+            "DeployDocumentName": "hmt-deploy-immutable-release",
+            "ApiRepositoryName": "api",
+            "WorkerRepositoryName": "worker",
+            "UiRepositoryName": "ui",
+        },
+        "i-" + "a" * 17,
+    )
+    joined = [" ".join(command) for command, _ in calls]
+    assert any("production-images" in item for item in joined)
+    assert any("production-deploy" in item for item in joined)
+    secret_calls = [item for item in calls if item[0][1:3] == ["secret", "set"]]
+    assert len(secret_calls) == 1
+    assert secret_calls[0][1] == "i-" + "a" * 17

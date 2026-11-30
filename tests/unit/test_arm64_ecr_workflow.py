@@ -1,4 +1,4 @@
-"""The post-UI image workflow is manual, OIDC-only and digest-pinned."""
+"""The post-verify image workflow is OIDC-only, digest-pinned and bounded."""
 
 import re
 from pathlib import Path
@@ -8,17 +8,22 @@ WORKFLOW = ROOT / ".github/workflows/build-arm64-ecr.yml"
 OVERRIDE = ROOT / "deploy/ec2/docker-compose.ecr.yml"
 
 
-def test_ecr_workflow_is_manual_main_bound_and_oidc_only() -> None:
+def test_ecr_workflow_is_main_verify_bound_and_oidc_only() -> None:
     source = WORKFLOW.read_text()
     assert "workflow_dispatch:" in source
+    assert "workflow_run:" in source
+    assert "workflows: [verify]" in source
+    assert "branches: [main]" in source
+    assert "github.event.workflow_run.conclusion == 'success'" in source
+    assert "github.event.workflow_run.event == 'push'" in source
     assert "pull_request:" not in source
-    assert "push:" not in source.split("permissions:", 1)[0]
     assert "id-token: write" in source
     assert "contents: read" in source
     assert "environment: production-images" in source
+    assert "environment: production-deploy" in source
     assert "mask-aws-account-id: true" in source
     assert "git merge-base --is-ancestor HEAD origin/main" in source
-    assert "secrets." not in source
+    assert source.count("secrets.HMT_INSTANCE_ID") == 2
     assert "AWS_ACCESS_KEY_ID" not in source
     assert "AWS_SECRET_ACCESS_KEY" not in source
 
@@ -37,6 +42,21 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
     assert source.count("sbom: true") == 3
     assert "@%s\\n'" in source
     assert "sha256sum release/arm64-images.env" in source
+    assert "aws ssm send-command" in source
+    assert "get-command-invocation" in source
+    assert "AWS-RunShellScript" not in source
+    assert "server output suppressed" in source
+
+
+def test_server_deploy_is_migration_free_and_has_rollback() -> None:
+    source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
+    assert '--entrypoint alembic "$api_image" current' in source
+    assert "alembic upgrade" not in source
+    assert "database revision does not match image head; no migration run" in source
+    assert "rollback()" in source
+    assert "previous-arm64-images.env" in source
+    assert "PRODUCTION_WRITES_FORBIDDEN" not in source
+    assert "tools/ec2_release_preflight.py" in source
 
 
 def test_compose_override_requires_immutable_image_values() -> None:

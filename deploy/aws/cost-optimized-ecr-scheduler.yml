@@ -126,6 +126,84 @@ Resources:
                   - !GetAtt WorkerRepository.Arn
                   - !GetAtt UiRepository.Arn
 
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: hmt-deploy-immutable-release
+      DocumentType: Command
+      DocumentFormat: YAML
+      TargetType: /AWS::EC2::Instance
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy one reviewed digest-pinned HMT release
+        parameters:
+          ReleaseSha:
+            type: String
+            allowedPattern: ^[0-9a-f]{40}$
+          ApiImage:
+            type: String
+            allowedPattern: ^[0-9]{12}\.dkr\.ecr\.ap-south-1\.amazonaws\.com/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$
+          WorkerImage:
+            type: String
+            allowedPattern: ^[0-9]{12}\.dkr\.ecr\.ap-south-1\.amazonaws\.com/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$
+          UiImage:
+            type: String
+            allowedPattern: ^[0-9]{12}\.dkr\.ecr\.ap-south-1\.amazonaws\.com/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$
+        mainSteps:
+          - action: aws:runShellScript
+            name: deployRelease
+            inputs:
+              timeoutSeconds: "900"
+              runCommand:
+                - set -euo pipefail
+                - repo=/opt/hmt-crypto
+                - git -c safe.directory="$repo" -C "$repo" rev-parse HEAD > /run/hmt-deploy-previous-sha
+                - git -c safe.directory="$repo" -C "$repo" fetch --depth=1 origin '{{ ReleaseSha }}' >/dev/null
+                - git -c safe.directory="$repo" -C "$repo" checkout --detach --force '{{ ReleaseSha }}' >/dev/null
+                - exec bash "$repo/ops/aws/80_deploy_ecr_release.sh" '{{ ReleaseSha }}' '{{ ApiImage }}' '{{ WorkerImage }}' '{{ UiImage }}'
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: hmt-github-production-deployer
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateGitHubOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Ref ExistingGitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}/${GitHubRepository}:environment:production-deploy
+      Policies:
+        - PolicyName: deploy-one-reviewed-instance-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:StartInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInstanceStatus
+                  - ssm:GetCommandInvocation
+                  - ssm:ListCommands
+                  - ssm:ListCommandInvocations
+                  - ssm:DescribeInstanceInformation
+                Resource: "*"
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+
   InstancePullPolicy:
     Type: AWS::IAM::Policy
     Properties:
@@ -249,6 +327,10 @@ Resources:
 Outputs:
   GitHubBuildRoleArn:
     Value: !GetAtt GitHubBuildRole.Arn
+  GitHubDeployRoleArn:
+    Value: !GetAtt GitHubDeployRole.Arn
+  DeployDocumentName:
+    Value: !Ref DeployDocument
   ApiRepositoryName:
     Value: !Ref ApiRepository
   WorkerRepositoryName:
