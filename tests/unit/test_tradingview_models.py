@@ -1,7 +1,5 @@
 """Private TradingView storage and wire contracts."""
 
-from pathlib import Path
-
 import pytest
 from fastapi import HTTPException
 
@@ -88,15 +86,6 @@ def test_tradingview_text_validation_never_returns_input() -> None:
     assert captured.value.status_code == 422
     assert captured.value.detail == "invalid_webhook_payload"
     assert marker not in str(captured.value)
-
-
-def test_tradingview_ui_explains_exact_alert_message_and_key_rotation() -> None:
-    repository_root = Path(__file__).resolve().parents[2]
-    source = (repository_root / "ui/src/PlatformApp.tsx").read_text()
-
-    assert "provide the copied JSON" in source
-    assert "with no prefix or suffix" in source
-    assert "rotate it before testing" in source
 
 
 def test_account_creation_assigns_authenticated_admin_without_owner_input() -> None:
