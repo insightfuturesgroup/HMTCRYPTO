@@ -306,6 +306,9 @@ def _configure_github(outputs: dict[str, str], instance_id: str) -> None:
         "AWS_REGION": REGION,
         "AWS_DEPLOY_ROLE_TO_ASSUME": outputs.get("GitHubDeployRoleArn", ""),
         "HMT_DEPLOY_DOCUMENT": outputs.get("DeployDocumentName", ""),
+        "ECR_API_REPOSITORY": outputs.get("ApiRepositoryName", ""),
+        "ECR_WORKER_REPOSITORY": outputs.get("WorkerRepositoryName", ""),
+        "ECR_UI_REPOSITORY": outputs.get("UiRepositoryName", ""),
     }
     if not all(build_values.values()) or not all(deploy_values.values()):
         raise OperatorFailure("stack outputs")
@@ -407,6 +410,9 @@ def _verify_github() -> bool:
             "AWS_REGION",
             "AWS_DEPLOY_ROLE_TO_ASSUME",
             "HMT_DEPLOY_DOCUMENT",
+            "ECR_API_REPOSITORY",
+            "ECR_WORKER_REPOSITORY",
+            "ECR_UI_REPOSITORY",
         }
         <= deploy_names
         and {"HMT_INSTANCE_ID"} <= secret_names
