@@ -3,7 +3,7 @@
 This file records the external contracts used by HMT-Crypto. It is an engineering
 evidence note, not an instruction to enable trading. Production writes remain disabled.
 
-Last reviewed: **2026-11-06**
+Last reviewed: **2026-11-30**
 
 ## Authoritative references
 
@@ -118,6 +118,13 @@ Current India public channels used by the design are `ticker`, `ob_l1`, `ob_l2`,
 `ob_updates`, `trades`, `mark_price`, `spot_price`, `funding_rate`, `product_updates`,
 `system_status`, and resolution-specific candlesticks. Current private channels are
 `orders`, `positions`, `margins`, and `v2/user_trades`.
+
+Delta's 30 November 2026 changelog review confirms that the former public channel names
+(`v2/ticker`, `l1_orderbook`, `l2_orderbook`, `l2_updates`, `all_trades`, and
+`v2/spot_price`) and the former WebSocket `auth` message passed their final 31 October
+2026 deprecation date. HMT-Crypto uses only the replacement public endpoint/channel names
+and `key-auth`. The discontinued `.DE_USDT` spot-index series is not an admitted execution
+input; perpetuals and options use the documented `.DE_USD` series.
 
 The private order stream sends an initial open/pending snapshot followed by incrementals;
 sequence IDs are per symbol. Positions likewise send a snapshot and updates. The compact

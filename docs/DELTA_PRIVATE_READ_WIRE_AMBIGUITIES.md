@@ -1,6 +1,6 @@
 # Delta India private-read wire ambiguities
 
-Reviewed against <https://docs.delta.exchange/> on 2026-11-06.
+Reviewed against <https://docs.delta.exchange/> on 2026-11-30.
 
 - `GET /v2/wallet/transactions` declares `asset_symbol` as an integer even though the
   property is named as a symbol and Delta's other asset objects encode symbols as strings.

@@ -3548,7 +3548,6 @@ function RiskPage({
   const [productIds, setProductIds] = useState<number[]>([]);
   const [riskEnabled, setRiskEnabled] = useState(true);
   const [allSupported, setAllSupported] = useState(true);
-  const [autoActivation, setAutoActivation] = useState(false);
   const [productSearch, setProductSearch] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [qualification, setQualification] = useState<{
@@ -3613,7 +3612,6 @@ function RiskPage({
       setProductIds(result.policy.allowedProductIds);
       setRiskEnabled(result.policy.enabled);
       setAllSupported(result.policy.productScopeMode === "ALL_SUPPORTED");
-      setAutoActivation(result.policy.autoActivationEnabled);
     }).catch(() => {
       if (active) setRiskLoadError("Could not load the saved policy. Refresh before changing the product scope.");
     }).finally(() => {
@@ -3641,7 +3639,7 @@ function RiskPage({
             allowed_product_ids: productIds,
             product_scope_mode: allSupported ? "ALL_SUPPORTED" : "SELECTED",
             enabled: riskEnabled,
-            auto_activation_enabled: autoActivation,
+            auto_activation_enabled: false,
           }),
         },
         csrf,
@@ -3703,10 +3701,10 @@ function RiskPage({
           <input checked={riskEnabled} onChange={(e) => setRiskEnabled(e.target.checked)} type="checkbox" />
           <span><strong>Risk {riskEnabled ? "ON" : "OFF"}</strong><br /><small>OFF blocks new entries. Reduce-only exits, cancellation, and emergency stop remain available.</small></span>
         </label>
-        <label className="flex items-center gap-3 rounded border p-3">
-          <input checked={autoActivation} onChange={(e) => setAutoActivation(e.target.checked)} type="checkbox" />
-          <span><strong>Automatic healthy activation</strong><br /><small>Reopens healthy gates after recovery unless an emergency stop is latched.</small></span>
-        </label>
+        <div className="rounded border p-3">
+          <strong>Manual staged activation only</strong><br />
+          <small>Qualification never opens gates. An approved operator opens the account gate first and the global gate last.</small>
+        </div>
         <label>
           Maximum order notional (INR)
           <input

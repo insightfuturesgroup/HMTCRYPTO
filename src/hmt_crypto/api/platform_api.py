@@ -345,7 +345,7 @@ class RiskPolicyBody(_Body):
     allowed_product_ids: list[int] = Field(default_factory=list, max_length=500)
     product_scope_mode: Literal["SELECTED", "ALL_SUPPORTED"] = "SELECTED"
     enabled: bool
-    auto_activation_enabled: bool = False
+    auto_activation_enabled: Literal[False] = False
 
 
 class LiveGateBody(_Body):
@@ -357,10 +357,6 @@ class LiveGateBody(_Body):
 class GlobalEntryGateBody(_Body):
     entries_enabled: bool
     reason: str = Field(min_length=3, max_length=256)
-
-
-class ForceOpenGatesBody(_Body):
-    reason: str = Field(min_length=8, max_length=256)
 
 
 class OrderPreviewBody(_Body):
@@ -4906,67 +4902,10 @@ def install_platform_routes(
         }
 
     @app.post("/api/v1/admin/accounts/{account_id}/force-open-gates")
-    async def force_open_gates(
-        account_id: UUID, body: ForceOpenGatesBody, request: Request
-    ) -> dict[str, object]:
-        require_trading_writes_allowed()
-        actor = await admin(request, mutation=True)
-        request_id = _request_id(request)
-        now = datetime.now(UTC)
-        if actor.last_login_at is None or now - actor.last_login_at > timedelta(minutes=15):
-            raise HTTPException(status_code=403, detail="fresh_authentication_required")
-        failure_code: str | None = None
-        async with database.transaction() as session:
-            failure_code = await live_gate_prerequisite(
-                session, account_id=account_id, now=now, for_entry=True
-            )
-            control = await session.scalar(
-                select(AccountLiveControl)
-                .where(AccountLiveControl.account_id == account_id)
-                .with_for_update()
-            )
-            global_control = await session.get(PlatformLiveControl, "global", with_for_update=True)
-            if failure_code is None and (control is None or global_control is None):
-                failure_code = "live_control_unavailable"
-            if failure_code is not None:
-                await append_audit(
-                    session,
-                    actor=actor,
-                    action="FORCE_OPEN_GATES",
-                    target_type="account",
-                    target_id=str(account_id),
-                    outcome="REJECTED",
-                    request_id=request_id,
-                    details={"reason": body.reason, "failureCode": failure_code},
-                )
-            else:
-                assert control is not None and global_control is not None
-                control.entries_enabled = True
-                control.exits_enabled = True
-                control.updated_at = now
-                global_control.entries_enabled = True
-                global_control.reason = body.reason
-                global_control.updated_by_user_id = actor.profile_id
-                global_control.updated_at = now
-                await append_audit(
-                    session,
-                    actor=actor,
-                    action="FORCE_OPEN_GATES",
-                    target_type="account",
-                    target_id=str(account_id),
-                    outcome="SUCCEEDED",
-                    request_id=request_id,
-                    details={"reason": body.reason},
-                )
-        if failure_code is not None:
-            raise HTTPException(status_code=409, detail=failure_code)
-        return {
-            "accountId": str(account_id),
-            "entriesEnabled": True,
-            "exitsEnabled": True,
-            "globalEntriesEnabled": True,
-            "code": "gates_open",
-        }
+    async def force_open_gates(account_id: UUID, request: Request) -> dict[str, object]:
+        # Account and global gates must be staged through their separate endpoints.
+        # Retain a fixed denial for older clients without preserving a combined-open path.
+        raise HTTPException(status_code=409, detail="staged_activation_required")
 
     @app.get("/api/v1/admin/health/platform")
     async def platform_health(request: Request) -> dict[str, object]:

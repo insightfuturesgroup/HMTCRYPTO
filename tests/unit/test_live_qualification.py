@@ -1,5 +1,11 @@
+import ast
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
+from hmt_crypto.api.platform_api import RiskPolicyBody
 from hmt_crypto.live_qualification_policy import (
     APPROVED_LIVE_RISK_SCOPE,
     LIVE_QUALIFICATION_MIN_MINUTES,
@@ -7,17 +13,30 @@ from hmt_crypto.live_qualification_policy import (
     LIVE_QUALIFICATION_WINDOW_HOURS,
     LIVE_RECONCILIATION_EVIDENCE_INTERVAL_SECONDS,
     LIVE_RECONCILIATION_MAX_GAP_SECONDS,
+    _qualification_min_minutes,
     canonical_risk_policy_scope,
     qualification_window_is_complete,
     risk_scope_is_approved,
 )
 from hmt_crypto.qualification import _continuous
 
+ROOT = Path(__file__).resolve().parents[2]
 
-def test_live_qualification_window_defaults_to_zero_minutes() -> None:
-    assert LIVE_QUALIFICATION_MIN_MINUTES == 0
-    assert LIVE_QUALIFICATION_WINDOW_HOURS == 0
-    assert LIVE_QUALIFICATION_WINDOW == timedelta(0)
+
+def test_live_qualification_window_defaults_to_one_hour() -> None:
+    assert LIVE_QUALIFICATION_MIN_MINUTES == 60
+    assert LIVE_QUALIFICATION_WINDOW_HOURS == 1
+    assert LIVE_QUALIFICATION_WINDOW == timedelta(hours=1)
+
+
+def test_qualification_duration_cannot_be_lowered_below_one_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "59")
+    with pytest.raises(RuntimeError, match="between 60 and 1440"):
+        _qualification_min_minutes()
+    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "60")
+    assert _qualification_min_minutes() == 60
 
 
 def test_reconciliation_evidence_cadence_fits_continuity_policy() -> None:
@@ -35,13 +54,63 @@ def test_live_qualification_window_rejects_reverse_time() -> None:
     )
 
 
-def test_live_qualification_window_accepts_immediate_completion() -> None:
+def test_live_qualification_window_requires_the_full_hour() -> None:
     start = datetime(2026, 1, 1, tzinfo=UTC)
 
-    assert qualification_window_is_complete(
+    assert not qualification_window_is_complete(
         started_at=start,
         completed_at=start,
     )
+    assert not qualification_window_is_complete(
+        started_at=start,
+        completed_at=start + timedelta(hours=1) - timedelta(microseconds=1),
+    )
+    assert qualification_window_is_complete(
+        started_at=start,
+        completed_at=start + timedelta(hours=1),
+    )
+
+
+def test_automatic_activation_cannot_be_enabled_by_policy_input() -> None:
+    values = {
+        "max_order_notional": "50",
+        "max_position_notional": "100",
+        "max_daily_loss": "20",
+        "max_open_orders": 5,
+        "enabled": True,
+        "auto_activation_enabled": True,
+    }
+    with pytest.raises(ValidationError):
+        RiskPolicyBody.model_validate(values)
+
+
+def test_private_worker_has_no_automatic_activation_call_site() -> None:
+    source = (ROOT / "src/hmt_crypto/worker/private_runner.py").read_text()
+    tree = ast.parse(source)
+    calls = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "_auto_activate_healthy_account" not in calls
+
+
+def test_combined_force_open_route_is_fixed_denial() -> None:
+    source = (ROOT / "src/hmt_crypto/api/platform_api.py").read_text()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "force_open_gates"
+    )
+    first = function.body[0]
+    assert isinstance(first, ast.Raise)
+    assert isinstance(first.exc, ast.Call)
+    assert isinstance(first.exc.func, ast.Name) and first.exc.func.id == "HTTPException"
+    assert {keyword.arg: ast.literal_eval(keyword.value) for keyword in first.exc.keywords} == {
+        "status_code": 409,
+        "detail": "staged_activation_required",
+    }
 
 
 def test_continuity_requires_window_edges_and_bounded_gaps() -> None:
