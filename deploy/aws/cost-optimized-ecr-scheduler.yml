@@ -17,9 +17,15 @@ Parameters:
   GitHubOrganization:
     Type: String
     Default: insightfuturesgroup
+  GitHubOrganizationId:
+    Type: String
+    AllowedPattern: ^[0-9]+$
   GitHubRepository:
     Type: String
     Default: HMTCRYPTO
+  GitHubRepositoryId:
+    Type: String
+    AllowedPattern: ^[0-9]+$
   ScheduleTimezone:
     Type: String
     Default: Asia/Kolkata
@@ -103,7 +109,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}/${GitHubRepository}:environment:production-images
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}@${GitHubOrganizationId}/${GitHubRepository}@${GitHubRepositoryId}:environment:production-images
       Policies:
         - PolicyName: publish-hmt-images-only
           PolicyDocument:
@@ -180,7 +186,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}/${GitHubRepository}:environment:production-deploy
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}@${GitHubOrganizationId}/${GitHubRepository}@${GitHubRepositoryId}:environment:production-deploy
       Policies:
         - PolicyName: deploy-one-reviewed-instance-only
           PolicyDocument:

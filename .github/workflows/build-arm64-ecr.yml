@@ -31,9 +31,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       release_sha: ${{ steps.release.outputs.sha }}
-      api_image: ${{ steps.manifest.outputs.api_image }}
-      worker_image: ${{ steps.manifest.outputs.worker_image }}
-      ui_image: ${{ steps.manifest.outputs.ui_image }}
+      api_digest: ${{ steps.api.outputs.digest }}
+      worker_digest: ${{ steps.worker.outputs.digest }}
+      ui_digest: ${{ steps.ui.outputs.digest }}
     steps:
       - id: release
         env:
@@ -144,9 +144,6 @@ jobs:
             printf 'HMT_UI_IMAGE=%s/%s@%s\n' "$REGISTRY" "$UI_REPOSITORY" "$UI_DIGEST"
           } > release/arm64-images.env
           sha256sum release/arm64-images.env > release/arm64-images.env.sha256
-          printf 'api_image=%s/%s@%s\n' "$REGISTRY" "$API_REPOSITORY" "$API_DIGEST" >> "$GITHUB_OUTPUT"
-          printf 'worker_image=%s/%s@%s\n' "$REGISTRY" "$WORKER_REPOSITORY" "$WORKER_DIGEST" >> "$GITHUB_OUTPUT"
-          printf 'ui_image=%s/%s@%s\n' "$REGISTRY" "$UI_REPOSITORY" "$UI_DIGEST" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: arm64-image-digests-${{ steps.release.outputs.sha }}
@@ -194,11 +191,23 @@ jobs:
           INSTANCE_ID: ${{ secrets.HMT_INSTANCE_ID }}
           DOCUMENT: ${{ vars.HMT_DEPLOY_DOCUMENT }}
           RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
-          API_IMAGE: ${{ needs.build.outputs.api_image }}
-          WORKER_IMAGE: ${{ needs.build.outputs.worker_image }}
-          UI_IMAGE: ${{ needs.build.outputs.ui_image }}
+          API_DIGEST: ${{ needs.build.outputs.api_digest }}
+          WORKER_DIGEST: ${{ needs.build.outputs.worker_digest }}
+          UI_DIGEST: ${{ needs.build.outputs.ui_digest }}
+          ECR_API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
+          ECR_WORKER_REPOSITORY: ${{ vars.ECR_WORKER_REPOSITORY }}
+          ECR_UI_REPOSITORY: ${{ vars.ECR_UI_REPOSITORY }}
         run: |
           set -euo pipefail
+          for digest in "$API_DIGEST" "$WORKER_DIGEST" "$UI_DIGEST"; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
+          account=$(aws sts get-caller-identity --query Account --output text)
+          [[ "$account" =~ ^[0-9]{12}$ ]]
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          API_IMAGE="$registry/$ECR_API_REPOSITORY@$API_DIGEST"
+          WORKER_IMAGE="$registry/$ECR_WORKER_REPOSITORY@$WORKER_DIGEST"
+          UI_IMAGE="$registry/$ECR_UI_REPOSITORY@$UI_DIGEST"
           command_id=$(aws ssm send-command --region "$AWS_REGION" \
             --document-name "$DOCUMENT" --instance-ids "$INSTANCE_ID" \
             --parameters "ReleaseSha=$RELEASE_SHA,ApiImage=$API_IMAGE,WorkerImage=$WORKER_IMAGE,UiImage=$UI_IMAGE" \

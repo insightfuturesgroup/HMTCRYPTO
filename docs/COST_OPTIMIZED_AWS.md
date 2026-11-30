@@ -21,6 +21,12 @@ security group, run a migration, or change a trading/dispatch gate. After this s
 applied, a green `verify` push run on `main` automatically builds and deploys that exact
 SHA. If EC2 is stopped it is started and intentionally left running.
 
+Both OIDC roles bind to GitHub's immutable subject format: the canonical owner and
+repository names plus their numeric GitHub IDs and the exact environment name. The
+operator obtains those public IDs through the GitHub API, validates them, and never
+prints them. This is required for repositories created after 15 July 2026 and prevents
+namespace reuse from inheriting cloud trust.
+
 ## Temporary AWS access
 
 Prefer an IAM Identity Center/SSO session already active in the Mac terminal. If that is

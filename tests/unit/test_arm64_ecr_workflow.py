@@ -42,6 +42,10 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
     assert source.count("sbom: true") == 3
     assert "@%s\\n'" in source
     assert "sha256sum release/arm64-images.env" in source
+    assert "api_digest: ${{ steps.api.outputs.digest }}" in source
+    assert "api_image: ${{ steps.manifest.outputs.api_image }}" not in source
+    assert "account=$(aws sts get-caller-identity --query Account --output text)" in source
+    assert 'API_IMAGE="$registry/$ECR_API_REPOSITORY@$API_DIGEST"' in source
     assert "aws ssm send-command" in source
     assert "get-command-invocation" in source
     assert "AWS-RunShellScript" not in source
@@ -51,6 +55,7 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
 def test_server_deploy_is_migration_free_and_has_rollback() -> None:
     source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
     assert '--entrypoint alembic "$api_image" current' in source
+    assert '--network host \\\n  --env-file "$config/migration.env"' in source
     assert "alembic upgrade" not in source
     assert "database revision does not match image head; no migration run" in source
     assert "rollback()" in source
