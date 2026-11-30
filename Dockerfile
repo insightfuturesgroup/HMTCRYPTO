@@ -19,6 +19,11 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /workspace
+COPY pyproject.toml ./
+COPY tools/ci_dependencies.py /tmp/ci_dependencies.py
+RUN python /tmp/ci_dependencies.py > /tmp/test-requirements.txt \
+    && python -m pip install --upgrade pip \
+    && python -m pip install -r /tmp/test-requirements.txt
 COPY pyproject.toml README.md alembic.ini Dockerfile docker-compose.yml docker-compose.ec2.yml ./
 COPY .github ./.github
 COPY .gitignore ./.gitignore
@@ -31,8 +36,8 @@ COPY src ./src
 COPY tests ./tests
 COPY tools ./tools
 COPY ui/src/test ./ui/src/test
-RUN python -m pip install --upgrade pip \
-    && python -m pip install -e '.[dev]'
+RUN python -m pip install --no-deps -e '.[dev]' \
+    && python -m pip check
 
 FROM python:3.13.10-slim-bookworm AS python-runtime
 
