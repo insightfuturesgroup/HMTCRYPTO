@@ -17,8 +17,9 @@ approval after every preceding mandatory item is complete.
       completion still requires a green CI PostgreSQL acceptance run for the reviewed commit.
 - [ ] Post-UI: replace host-built images with CI-built ARM64 images in private ECR,
       published through GitHub OIDC and deployed by immutable digest via the instance role.
-- [ ] Audit retention is not operational: no login role or job calls the purge function;
-      payloads are not purged.
+- [ ] Audit retention is operational: the reviewed bounded Supabase Cron job is active and its
+      latest run succeeded; payload purge receipts remain immutable and runtime/browser roles
+      have no new privilege.
 
 These blockers prohibit go-live. A reachable locked UI is not acceptance evidence.
 
