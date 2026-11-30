@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
 import re
 import subprocess
 import sys
@@ -60,6 +61,42 @@ def _template_contract(source: str) -> bool:
 def _client(service: str, session: Any | None = None) -> Any:
     provider = session or boto3
     return provider.client(service, region_name=REGION)
+
+
+def _session_from_cli_profile(profile: str) -> Any:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", profile):
+        raise OperatorFailure("AWS profile")
+    result = subprocess.run(
+        [
+            "aws",
+            "configure",
+            "export-credentials",
+            "--profile",
+            profile,
+            "--format",
+            "process",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode:
+        raise OperatorFailure("AWS profile export")
+    value = json.loads(result.stdout)
+    access_material = value.get("AccessKeyId", "")
+    key_material = value.get("SecretAccessKey", "")
+    session_material = value.get("SessionToken", "")
+    if not access_material or not key_material or not session_material:
+        raise OperatorFailure("AWS profile export")
+    return boto3.Session(
+        **{
+            "aws_access_key_id": access_material,
+            "aws_secret_access_key": key_material,
+            "aws_session_token": session_material,
+            "region_name": REGION,
+        }
+    )
 
 
 def _instance_role(instance_id: str, ec2: Any, iam: Any) -> str:
@@ -355,6 +392,8 @@ def main() -> int:
                     "region_name": REGION,
                 }
             )
+        elif profile := os.getenv("AWS_PROFILE"):
+            session = _session_from_cli_profile(profile)
         ec2, iam, cf, ecr, scheduler = (
             _client("ec2", session),
             _client("iam", session),

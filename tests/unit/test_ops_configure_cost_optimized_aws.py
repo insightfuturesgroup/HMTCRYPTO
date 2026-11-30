@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +65,44 @@ def test_instance_role_requires_reviewed_shape_and_one_role() -> None:
     assert subject._instance_role("i-" + "a" * 17, FakeEc2(), FakeIam()) == "hmt-instance-role"
 
 
+def test_cli_profile_credentials_remain_in_memory(monkeypatch) -> None:
+    captured = {}
+
+    def run(*args, **kwargs):
+        assert args[0] == [
+            "aws",
+            "configure",
+            "export-credentials",
+            "--profile",
+            "hmt-browser",
+            "--format",
+            "process",
+        ]
+        assert kwargs["capture_output"] is True
+        return SimpleNamespace(
+            returncode=0,
+            stdout=(
+                '{"AccessKeyId":"fixture-access","SecretAccessKey":"fixture-key",'
+                '"SessionToken":"fixture-session"}'
+            ),
+        )
+
+    def session(**kwargs):
+        captured.update(kwargs)
+        return "session"
+
+    monkeypatch.setattr(subject.subprocess, "run", run)
+    monkeypatch.setattr(subject.boto3, "Session", session)
+    assert subject._session_from_cli_profile("hmt-browser") == "session"
+    assert captured["region_name"] == "ap-south-1"
+    assert set(captured) == {
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+        "region_name",
+    }
+
+
 class FakeScheduler:
     def __init__(self) -> None:
         self.updates = []
@@ -112,4 +151,5 @@ def test_operator_output_never_prints_aws_identifiers() -> None:
     assert "print(provider_arn" not in source
     assert "print(outputs" not in source
     assert "os.environ" not in source
+    assert "export-credentials" in source
     assert '"aws_secret_access_key": key_material' in source

@@ -25,6 +25,10 @@ tool collects the access-key ID, secret access key and session token through hid
 prompts and retains them only in process memory; it does not use argv, environment
 variables, shell history, logs or disk.
 
+AWS CLI v2 browser-login profiles are also supported. Set `AWS_PROFILE` on the command;
+the tool captures `aws configure export-credentials` and passes the temporary values to
+boto3 in memory, working around SDKs that do not directly support `login_session`.
+
 ## Dry-run
 
 RUN ON: Mac VS Code terminal.
