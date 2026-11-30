@@ -25,6 +25,8 @@ def test_template_contract_is_private_least_privilege_and_pre_live_only() -> Non
     assert "State: ENABLED" in source
     assert source.count("Type: AWS::SSM::Document") == 1
     assert "environment:production-deploy" in source
+    assert "@${GitHubOrganizationId}" in source
+    assert "@${GitHubRepositoryId}" in source
     assert "ssm:SendCommand" in source
     assert "ssm:*" not in source
     assert "ec2:TerminateInstances" not in source
@@ -106,6 +108,19 @@ def test_cli_profile_credentials_remain_in_memory(monkeypatch) -> None:
         "aws_session_token",
         "region_name",
     }
+
+
+def test_github_immutable_ids_are_validated_and_never_printed(monkeypatch) -> None:
+    def run(*args, **kwargs):
+        assert args[0][:3] == ["gh", "api", "repos/insightfuturesgroup/HMTCRYPTO"]
+        assert kwargs["capture_output"] is True
+        return SimpleNamespace(returncode=0, stdout="12345\t67890\n")
+
+    monkeypatch.setattr(subject.subprocess, "run", run)
+    assert subject._github_identity_ids() == ("12345", "67890")
+    source = Path("tools/ops_configure_cost_optimized_aws.py").read_text()
+    assert "print(organization_id" not in source
+    assert "print(repository_id" not in source
 
 
 class FakeScheduler:

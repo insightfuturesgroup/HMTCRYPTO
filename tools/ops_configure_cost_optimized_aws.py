@@ -44,8 +44,8 @@ def _template_contract(source: str) -> bool:
         "ScanOnPush: true",
         "EncryptionType: AES256",
         '"countNumber":3',
-        "repo:${GitHubOrganization}/${GitHubRepository}:environment:production-images",
-        "repo:${GitHubOrganization}/${GitHubRepository}:environment:production-deploy",
+        "repo:${GitHubOrganization}@${GitHubOrganizationId}/${GitHubRepository}@${GitHubRepositoryId}:environment:production-images",
+        "repo:${GitHubOrganization}@${GitHubOrganizationId}/${GitHubRepository}@${GitHubRepositoryId}:environment:production-deploy",
         "Type: AWS::SSM::Document",
         "hmt-deploy-immutable-release",
         "ssm:SendCommand",
@@ -167,8 +167,35 @@ def _ensure_no_unmanaged_repository_conflict(ecr: Any, stack: dict[str, Any] | N
         raise OperatorFailure("unmanaged ECR repository conflict")
 
 
+def _github_identity_ids() -> tuple[str, str]:
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/{GITHUB_REPOSITORY}",
+            "--jq",
+            "[.owner.id,.id] | @tsv",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode:
+        raise OperatorFailure("GitHub immutable identity lookup")
+    values = result.stdout.strip().split("\t")
+    if len(values) != 2 or not all(re.fullmatch(r"[0-9]+", value) for value in values):
+        raise OperatorFailure("GitHub immutable identity lookup")
+    return values[0], values[1]
+
+
 def _parameters(
-    instance_id: str, role_name: str, alert_email: str, provider_arn: str
+    instance_id: str,
+    role_name: str,
+    alert_email: str,
+    provider_arn: str,
+    organization_id: str,
+    repository_id: str,
 ) -> list[dict[str, str]]:
     return [
         {"ParameterKey": "InstanceId", "ParameterValue": instance_id},
@@ -178,6 +205,8 @@ def _parameters(
             "ParameterKey": "ExistingGitHubOidcProviderArn",
             "ParameterValue": provider_arn,
         },
+        {"ParameterKey": "GitHubOrganizationId", "ParameterValue": organization_id},
+        {"ParameterKey": "GitHubRepositoryId", "ParameterValue": repository_id},
     ]
 
 
@@ -453,6 +482,7 @@ def main() -> int:
         cf.validate_template(TemplateBody=source)
         role_name = _instance_role(instance_id, ec2, iam)
         provider_arn = _github_oidc_provider(iam)
+        organization_id, repository_id = _github_identity_ids()
         existing = _stack(cf)
         _ensure_no_unmanaged_repository_conflict(ecr, existing)
         print("PASS: t4g.medium arm64 instance and single instance role verified")
@@ -464,7 +494,17 @@ def main() -> int:
             if input("Type APPLY to create or reconcile the reviewed AWS resources: ") != "APPLY":
                 print("STOP: no AWS change made")
                 return 1
-            outputs = _deploy(cf, _parameters(instance_id, role_name, alert_email, provider_arn))
+            outputs = _deploy(
+                cf,
+                _parameters(
+                    instance_id,
+                    role_name,
+                    alert_email,
+                    provider_arn,
+                    organization_id,
+                    repository_id,
+                ),
+            )
             _configure_github(outputs, instance_id)
             print("PASS: private immutable ECR repositories and lifecycle policy exact")
             print("PASS: least-privilege GitHub OIDC and EC2 pull access installed")
