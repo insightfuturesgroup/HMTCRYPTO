@@ -64,14 +64,12 @@ done
 image_head=$(docker run --rm --entrypoint alembic "$api_image" heads 2>/dev/null \
   | awk 'NR==1 {print $1}')
 [[ "$image_head" =~ ^[a-z0-9_]+$ ]] || { echo 'STOP: image migration head unavailable'; exit 1; }
-database_current=$(docker run --rm \
+docker run --rm \
   --network host \
   --env-file "$config/migration.env" \
   -v /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
-  --entrypoint alembic "$api_image" current 2>/dev/null \
-  | awk 'NR==1 {print $1}')
-[[ "$database_current" == "$image_head" ]] \
-  || { echo 'STOP: database revision does not match image head; no migration run'; exit 1; }
+  --entrypoint python "$api_image" \
+  -m hmt_crypto.persistence.release_revision --expected "$image_head"
 
 if [[ -f "$manifest" ]]; then
   cp --preserve=mode,ownership,timestamps "$manifest" "$previous_manifest"

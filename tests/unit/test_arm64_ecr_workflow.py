@@ -54,10 +54,13 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
 
 def test_server_deploy_is_migration_free_and_has_rollback() -> None:
     source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
-    assert '--entrypoint alembic "$api_image" current' in source
+    revision_source = (ROOT / "src/hmt_crypto/persistence/release_revision.py").read_text()
+    assert "hmt_crypto.persistence.release_revision" in source
     assert '--network host \\\n  --env-file "$config/migration.env"' in source
+    assert "alembic current" not in source
     assert "alembic upgrade" not in source
-    assert "database revision does not match image head; no migration run" in source
+    assert "database revision does not match image head" in revision_source
+    assert "no migration run" in revision_source
     assert "rollback()" in source
     assert "previous-arm64-images.env" in source
     assert "PRODUCTION_WRITES_FORBIDDEN" not in source
