@@ -8,7 +8,8 @@ from `main`, runs in the protected `production-images` GitHub environment, obtai
 short-lived AWS access through OIDC, builds `linux/arm64` API/worker/UI targets, and
 uploads an immutable digest manifest. No repository or long-lived AWS secret is used.
 
-Before running it, an AWS administrator must separately approve and create:
+Provision the reviewed low-cost AWS resources with
+[`COST_OPTIMIZED_AWS.md`](COST_OPTIMIZED_AWS.md). The resulting resources are:
 
 - three private, encrypted ECR repositories with immutable tags and scan-on-push;
 - a GitHub OIDC role whose trust `sub` is exactly
@@ -19,6 +20,11 @@ Before running it, an AWS administrator must separately approve and create:
   those repositories;
 - protected environment variables `AWS_REGION`, `AWS_ROLE_TO_ASSUME`,
   `ECR_API_REPOSITORY`, `ECR_WORKER_REPOSITORY`, and `ECR_UI_REPOSITORY`.
+
+ECR is regional AWS-managed storage, not a registry process on the EC2 instance. It
+remains available while EC2 is stopped. The repositories use standard AES-256
+encryption, basic scan-on-push and lifecycle cleanup rather than a paid VPC endpoint,
+customer-managed KMS key or self-hosted registry.
 
 The digest artifact must be SHA-256 verified before its values are installed under
 root-only `/etc/hmt`. Deployment uses both compose files and never builds:

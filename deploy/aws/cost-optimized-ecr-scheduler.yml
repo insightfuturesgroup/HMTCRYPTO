@@ -1,0 +1,257 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: HMT private ARM64 image registry and pre-live weekday EC2 schedule
+
+Parameters:
+  InstanceId:
+    Type: String
+    AllowedPattern: ^i-[0-9a-f]{17}$
+  InstanceRoleName:
+    Type: String
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]{1,64}$
+  AlertEmail:
+    Type: String
+    NoEcho: true
+  ExistingGitHubOidcProviderArn:
+    Type: String
+    Default: ""
+  GitHubOrganization:
+    Type: String
+    Default: insightfuturesgroup
+  GitHubRepository:
+    Type: String
+    Default: HMTCRYPTO
+  ScheduleTimezone:
+    Type: String
+    Default: Asia/Kolkata
+
+Conditions:
+  CreateGitHubOidcProvider: !Equals [!Ref ExistingGitHubOidcProviderArn, ""]
+
+Resources:
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: hmt-crypto-api
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[
+            {"rulePriority":1,"description":"Retain only three tagged releases","selection":{"tagStatus":"tagged","tagPatternList":["*"],"countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}
+          ]}
+  WorkerRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: hmt-crypto-worker
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[
+            {"rulePriority":1,"description":"Retain only three tagged releases","selection":{"tagStatus":"tagged","tagPatternList":["*"],"countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}
+          ]}
+  UiRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: hmt-crypto-ui
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[
+            {"rulePriority":1,"description":"Retain only three tagged releases","selection":{"tagStatus":"tagged","tagPatternList":["*"],"countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}
+          ]}
+
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateGitHubOidcProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  GitHubBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: hmt-github-ecr-publisher
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateGitHubOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Ref ExistingGitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganization}/${GitHubRepository}:environment:production-images
+      Policies:
+        - PolicyName: publish-hmt-images-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt ApiRepository.Arn
+                  - !GetAtt WorkerRepository.Arn
+                  - !GetAtt UiRepository.Arn
+
+  InstancePullPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: hmt-ecr-pull-only
+      Roles: [!Ref InstanceRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: "*"
+          - Effect: Allow
+            Action:
+              - ecr:BatchCheckLayerAvailability
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Resource:
+              - !GetAtt ApiRepository.Arn
+              - !GetAtt WorkerRepository.Arn
+              - !GetAtt UiRepository.Arn
+
+  SchedulerFailureQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: hmt-ec2-scheduler-failures
+      KmsMasterKeyId: alias/aws/sqs
+      MessageRetentionPeriod: 1209600
+
+  SchedulerAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: hmt-ec2-scheduler-alerts
+  SchedulerAlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+      TopicArn: !Ref SchedulerAlertTopic
+  SchedulerFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: hmt-ec2-scheduler-failure
+      AlarmDescription: EventBridge Scheduler could not start or stop the HMT instance
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt SchedulerFailureQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref SchedulerAlertTopic]
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: hmt-ec2-weekday-scheduler
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: hmt-one-instance-start-stop
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:StartInstances
+                  - ec2:StopInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt SchedulerFailureQueue.Arn
+
+  WeekdayStartSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: hmt-weekday-start-0900-ist
+      Description: Pre-live only; start HMT at 09:00 India time on weekdays
+      ScheduleExpression: cron(0 9 ? * MON-FRI *)
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:startInstances
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"InstanceIds":["${InstanceId}"]}'
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerFailureQueue.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 900
+          MaximumRetryAttempts: 2
+  WeekdayStopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: hmt-weekday-stop-2000-ist
+      Description: Pre-live only; stop HMT at 20:00 India time on weekdays
+      ScheduleExpression: cron(0 20 ? * MON-FRI *)
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"InstanceIds":["${InstanceId}"]}'
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerFailureQueue.Arn
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 900
+          MaximumRetryAttempts: 2
+
+Outputs:
+  GitHubBuildRoleArn:
+    Value: !GetAtt GitHubBuildRole.Arn
+  ApiRepositoryName:
+    Value: !Ref ApiRepository
+  WorkerRepositoryName:
+    Value: !Ref WorkerRepository
+  UiRepositoryName:
+    Value: !Ref UiRepository
