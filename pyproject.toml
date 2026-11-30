@@ -40,6 +40,7 @@ dev = [
     "mypy>=1.14,<2",
     "pytest>=8.3,<10",
     "pytest-asyncio>=1.0,<2",
+    "pytest-testmon==2.4.1",
     "respx>=0.22,<0.23",
     "ruff==0.9.10",
 ]
