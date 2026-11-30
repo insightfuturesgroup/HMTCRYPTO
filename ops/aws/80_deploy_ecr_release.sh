@@ -49,8 +49,8 @@ for file in "$config"/{compose,api,worker,migration}.env "$config/supabase-prod-
   [[ -f "$file" ]] || { echo 'STOP: protected configuration missing'; exit 1; }
 done
 
-install -d -o root -g root -m 0755 /run/hmt-ca
-install -o root -g root -m 0444 "$config/supabase-prod-ca.crt" /run/hmt-ca/supabase-prod-ca.crt
+install -d -o root -g root -m 0755 /etc/hmt/container-ca
+install -o root -g root -m 0444 -T "$config/supabase-prod-ca.crt" /etc/hmt/container-ca/supabase-prod-ca.crt
 install -d -o root -g root -m 0700 "$DOCKER_CONFIG"
 
 registry=${api_image%%/*}
@@ -67,7 +67,7 @@ image_head=$(docker run --rm --entrypoint alembic "$api_image" heads 2>/dev/null
 docker run --rm \
   --network host \
   --env-file "$config/migration.env" \
-  -v /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
+  -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
   --entrypoint python "$api_image" \
   -m hmt_crypto.persistence.release_revision --expected "$image_head"
 
