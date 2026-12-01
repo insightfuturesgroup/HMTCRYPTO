@@ -35,6 +35,10 @@ from hmt_crypto.api.delta_verification import (
     DeltaVerificationUnavailable,
     verify_delta_credentials,
 )
+from hmt_crypto.api.infrastructure_control import (
+    AwsEc2Control,
+    InfrastructureControlUnavailable,
+)
 from hmt_crypto.api.live_order_admission import (
     InsufficientAvailableBalanceError,
     LiveOrderAdmissionError,
@@ -56,6 +60,7 @@ from hmt_crypto.api.platform_auth import (
     AuthenticationUnavailable,
     SupabaseAuthGateway,
 )
+from hmt_crypto.api.safe_stop import safe_to_stop
 from hmt_crypto.api.secret_store import AwsDeltaSecretStore
 from hmt_crypto.api.settings import ControlApiSettings
 from hmt_crypto.fast_path import (
@@ -394,6 +399,16 @@ class GeneralSettingsBody(_Body):
     display_timezone: Literal["UTC", "Asia/Kolkata"]
 
 
+class Ec2ScheduleBody(_Body):
+    enabled: bool
+    start_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    stop_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+class Ec2StopBody(_Body):
+    confirmation: Literal["STOP INSTANCE"]
+
+
 class TradingViewStrategyBody(_Body):
     account_id: JsonUUID
     name: str = Field(min_length=1, max_length=128)
@@ -594,6 +609,7 @@ def install_platform_routes(
         region=settings.aws_region,
         prefix=settings.delta_secret_prefix,
     )
+    infrastructure = AwsEc2Control(region=settings.aws_region)
 
     def require_origin(request: Request) -> None:
         if request.headers.get("origin") != settings.allowed_origin:
@@ -2924,6 +2940,83 @@ def install_platform_routes(
                 details={"displayTimezone": body.display_timezone},
             )
         return {"updated": True}
+
+    @app.get("/api/v1/infrastructure/ec2")
+    async def get_ec2_control(request: Request) -> dict[str, object]:
+        await admin(request)
+        try:
+            value = await infrastructure.status()
+        except InfrastructureControlUnavailable:
+            raise HTTPException(
+                status_code=503, detail="infrastructure_control_unavailable"
+            ) from None
+        return {
+            "enabled": value.enabled,
+            "startTime": value.start_time,
+            "stopTime": value.stop_time,
+            "timezone": value.timezone,
+            "instanceState": value.instance_state,
+        }
+
+    @app.put("/api/v1/infrastructure/ec2/schedule")
+    async def update_ec2_schedule(body: Ec2ScheduleBody, request: Request) -> dict[str, object]:
+        actor = await admin(request, mutation=True)
+        if body.start_time >= body.stop_time:
+            raise HTTPException(status_code=400, detail="invalid_schedule_window")
+        try:
+            value = await infrastructure.update(
+                enabled=body.enabled,
+                start_time=body.start_time,
+                stop_time=body.stop_time,
+            )
+        except (InfrastructureControlUnavailable, ValueError):
+            raise HTTPException(status_code=503, detail="schedule_update_failed") from None
+        async with database.transaction() as session:
+            await append_audit(
+                session,
+                actor=actor,
+                action="EC2_SCHEDULE_UPDATED",
+                target_type="infrastructure",
+                target_id="production-instance",
+                outcome="SUCCEEDED",
+                request_id=_request_id(request),
+                details={
+                    "enabled": body.enabled,
+                    "startTime": body.start_time,
+                    "stopTime": body.stop_time,
+                    "timezone": "Asia/Kolkata",
+                },
+            )
+        return {
+            "enabled": value.enabled,
+            "startTime": value.start_time,
+            "stopTime": value.stop_time,
+            "timezone": value.timezone,
+            "instanceState": value.instance_state,
+        }
+
+    @app.post("/api/v1/infrastructure/ec2/stop", status_code=202)
+    async def stop_ec2(body: Ec2StopBody, request: Request) -> dict[str, object]:
+        actor = await admin(request, mutation=True)
+        if not await safe_to_stop(database):
+            raise HTTPException(status_code=409, detail="unsafe_to_stop")
+        async with database.transaction() as session:
+            await append_audit(
+                session,
+                actor=actor,
+                action="EC2_STOP_REQUESTED",
+                target_type="infrastructure",
+                target_id="production-instance",
+                outcome="SUCCEEDED",
+                request_id=_request_id(request),
+            )
+        try:
+            await infrastructure.stop()
+        except InfrastructureControlUnavailable:
+            raise HTTPException(
+                status_code=503, detail="infrastructure_control_unavailable"
+            ) from None
+        return {"status": "stopping"}
 
     async def market_products_payload() -> dict[str, object]:
         now = datetime.now(UTC)

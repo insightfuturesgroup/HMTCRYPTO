@@ -1,7 +1,8 @@
 # Cost-optimized ECR and pre-live EC2 schedule
 
 This keeps the existing Elastic IP and `t4g.medium`, stores immutable release images
-off-host in private ECR, and runs EC2 only from 09:00 to 20:00 Asia/Kolkata on weekdays.
+off-host in private ECR, and defaults EC2 to 09:00–20:00 Asia/Kolkata daily. An
+administrator can change or disable that daily schedule under General Settings.
 The schedules are pre-live only and must be disabled before any trading gate opens.
 
 The reviewed stack creates or manages only:
@@ -71,8 +72,8 @@ HMT_PYTHON_BIN=~/hmt-venv-3.13.10/bin/python \
 EXPECTED OUTPUT:
 
 ```text
-PASS: t4g.medium arm64 instance and single instance role verified
-PASS: reviewed ECR, OIDC and weekday scheduler template contract
+PASS: reviewed t4g.small/medium arm64 instance and single instance role verified
+PASS: reviewed ECR, OIDC and daily scheduler template contract
 DRY RUN: read only; would create or reconcile the reviewed AWS stack
 ```
 
@@ -106,7 +107,7 @@ HMT_PYTHON_BIN=~/hmt-venv-3.13.10/bin/python \
   --verify --temporary-credentials
 ```
 
-EXPECTED: stack, ECR policy, deploy role/document, weekday schedule and GitHub-variable
+EXPECTED: stack, ECR policy, deploy role/document, daily schedule and GitHub-variable
 PASS lines. The tool
 never prints account IDs, ARNs, instance IDs, repository URLs or credential values.
 
@@ -136,6 +137,26 @@ sudo python3 /opt/hmt-crypto/tools/collect_ec2_sizing.py --report
 
 Only a PASS for every threshold permits planning a separate stopped-state `t4g.small`
 trial. Any FAIL retains `t4g.medium`.
+
+For the owner-approved immediate trial, run this once while all six services are
+healthy:
+
+```bash
+sudo python3 /opt/hmt-crypto/tools/collect_ec2_sizing.py --immediate-report
+```
+
+This stricter snapshot requires at most 1024 MiB host memory, CPU below 40%, no
+swap, restart or OOM evidence, disk at or below 70%, and every required container.
+A PASS permits only a gates-closed, reversible trial; a FAIL retains `t4g.medium`.
+
+## General Settings server control
+
+The administrator-facing General Settings page reads the two exact AWS schedules.
+It can set a daily start and stop time in `Asia/Kolkata`, enable or disable both,
+or request an immediate stop. Immediate stop is rejected unless every trading and
+dispatch gate is closed, the latest reconciliation has no positions or open orders,
+and no pending or uncertain execution exists. Once EC2 is stopped, the portal cannot
+start itself; use the next daily start or the AWS console.
 
 ## Mumbai locality and read-only latency
 

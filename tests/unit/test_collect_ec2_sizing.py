@@ -68,6 +68,20 @@ def test_report_rejects_insufficient_evidence(tmp_path, monkeypatch, capsys) -> 
     assert "fewer than 600" in capsys.readouterr().out
 
 
+def test_immediate_report_uses_stricter_memory_threshold(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(subject, "collect", lambda: _row(datetime.now(UTC)))
+    assert subject.immediate_report()
+    assert "immediate t4g.small trial thresholds satisfied" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        subject,
+        "collect",
+        lambda: _row(datetime.now(UTC), host_memory_used_mib="1024.01"),
+    )
+    assert not subject.immediate_report()
+    assert "retain t4g.medium" in capsys.readouterr().out
+
+
 def test_installer_is_root_only_and_five_minute(tmp_path) -> None:
     source = Path("ops/aws/60_install_sizing_metrics.sh").read_text()
     assert "install -d -o root -g root -m 0700 /var/lib/hmt-sizing" in source

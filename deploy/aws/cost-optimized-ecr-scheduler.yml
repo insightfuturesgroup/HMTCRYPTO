@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: HMT private ARM64 image registry and pre-live weekday EC2 schedule
+Description: HMT private ARM64 image registry and administrator-controlled daily EC2 schedule
 
 Parameters:
   InstanceId:
@@ -169,6 +169,25 @@ Resources:
                 - git -c safe.directory="$repo" -C "$repo" checkout --detach --force '{{ ReleaseSha }}' >/dev/null
                 - exec bash "$repo/ops/aws/80_deploy_ecr_release.sh" '{{ ReleaseSha }}' '{{ ApiImage }}' '{{ WorkerImage }}' '{{ UiImage }}'
 
+  SafeStopDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: hmt-safe-stop-production
+      DocumentType: Command
+      DocumentFormat: YAML
+      TargetType: /AWS::EC2::Instance
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Stop HMT only after the reviewed database safety probe passes
+        mainSteps:
+          - action: aws:runShellScript
+            name: safeStop
+            inputs:
+              timeoutSeconds: "180"
+              runCommand:
+                - exec bash /opt/hmt-crypto/ops/aws/90_safe_stop.sh
+
   GitHubDeployRole:
     Type: AWS::IAM::Role
     Properties:
@@ -231,6 +250,37 @@ Resources:
               - !GetAtt WorkerRepository.Arn
               - !GetAtt UiRepository.Arn
 
+  InstanceSelfServicePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: hmt-ec2-self-service
+      Roles: [!Ref InstanceRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - ec2:DescribeInstances
+            Resource: "*"
+          - Effect: Allow
+            Action: ssm:SendCommand
+            Resource:
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${SafeStopDocument}
+          - Effect: Allow
+            Action:
+              - scheduler:GetSchedule
+              - scheduler:UpdateSchedule
+            Resource:
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/hmt-weekday-start-0900-ist
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/hmt-weekday-stop-2000-ist
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt SchedulerRole.Arn
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com
+
   SchedulerFailureQueue:
     Type: AWS::SQS::Queue
     Properties:
@@ -285,8 +335,12 @@ Resources:
               - Effect: Allow
                 Action:
                   - ec2:StartInstances
-                  - ec2:StopInstances
                 Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${SafeStopDocument}
               - Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !GetAtt SchedulerFailureQueue.Arn
@@ -295,8 +349,8 @@ Resources:
     Type: AWS::Scheduler::Schedule
     Properties:
       Name: hmt-weekday-start-0900-ist
-      Description: Pre-live only; start HMT at 09:00 India time on weekdays
-      ScheduleExpression: cron(0 9 ? * MON-FRI *)
+      Description: Start HMT daily at the administrator-reviewed India time
+      ScheduleExpression: cron(0 9 * * ? *)
       ScheduleExpressionTimezone: !Ref ScheduleTimezone
       FlexibleTimeWindow:
         Mode: "OFF"
@@ -314,16 +368,16 @@ Resources:
     Type: AWS::Scheduler::Schedule
     Properties:
       Name: hmt-weekday-stop-2000-ist
-      Description: Pre-live only; stop HMT at 20:00 India time on weekdays
-      ScheduleExpression: cron(0 20 ? * MON-FRI *)
+      Description: Stop HMT daily at the administrator-reviewed India time
+      ScheduleExpression: cron(0 20 * * ? *)
       ScheduleExpressionTimezone: !Ref ScheduleTimezone
       FlexibleTimeWindow:
         Mode: "OFF"
       State: ENABLED
       Target:
-        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        Arn: arn:aws:scheduler:::aws-sdk:ssm:sendCommand
         RoleArn: !GetAtt SchedulerRole.Arn
-        Input: !Sub '{"InstanceIds":["${InstanceId}"]}'
+        Input: !Sub '{"DocumentName":"${SafeStopDocument}","InstanceIds":["${InstanceId}"]}'
         DeadLetterConfig:
           Arn: !GetAtt SchedulerFailureQueue.Arn
         RetryPolicy:

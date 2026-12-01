@@ -58,8 +58,8 @@ def verify(instance_id: str, call: Callable[..., Any] = aws) -> list[tuple[str, 
     checks = [
         ("instance running", instance.get("State", {}).get("Name") == "running"),
         (
-            "t4g.medium arm64",
-            instance.get("InstanceType") == "t4g.medium"
+            "reviewed t4g.small/medium arm64",
+            instance.get("InstanceType") in {"t4g.small", "t4g.medium"}
             and instance.get("Architecture") == "arm64",
         ),
         ("IMDSv2 required", metadata.get("HttpTokens") == "required"),
