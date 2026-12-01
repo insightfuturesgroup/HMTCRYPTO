@@ -270,11 +270,19 @@
 .market-rail__group-actions button { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 5px; color: #667085; }
 .market-rail__group-actions button:hover:not(:disabled) { background: var(--hmt-blue-soft); color: var(--hmt-blue); }
 .market-rail__group-actions button:disabled { opacity: .35; }
-.market-rail__contract { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; border-bottom: 1px solid #edf0f3; }
-.market-rail__contract > div strong { display: block; font-size: 12px; }
-.market-rail__contract > div small { color: var(--hmt-muted); font-size: 9px; text-transform: capitalize; }
-.market-rail__contract > button { width: 28px; height: 28px; border-radius: 5px; color: var(--hmt-blue); font-size: 19px; }
-.market-rail__contract > button:hover { background: var(--hmt-blue-soft); }
+.market-rail__contract { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #edf0f3; }
+.market-rail__contract-heading { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.market-rail__contract-heading strong { display: block; font-size: 12px; }
+.market-rail__contract-heading small { color: var(--hmt-muted); font-size: 9px; text-transform: capitalize; }
+.market-rail__contract-toggle { display: grid; width: 26px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 5px; color: #667085; }
+.market-rail__contract-toggle svg { transition: transform .15s ease; }
+.market-rail__contract.is-expanded .market-rail__contract-toggle svg { transform: rotate(180deg); }
+.market-rail__contract-actions { display: flex; align-items: center; gap: 4px; }
+.market-rail__contract-actions button { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 5px; color: #fff; font-size: 12px; font-weight: 800; }
+.market-rail__contract-actions .is-buy { background: #2878c8; }
+.market-rail__contract-actions .is-sell { background: #d44c53; }
+.market-rail__contract-actions .is-remove { background: transparent; color: var(--hmt-negative); }
+.market-rail__contract-actions button:hover { filter: brightness(.94); }
 .market-rail__contract dl { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 3px 0 0; }
 .market-rail__contract dl div { min-width: 0; }
 .market-rail__contract dt { color: #667085; font-size: 8px; text-transform: uppercase; }

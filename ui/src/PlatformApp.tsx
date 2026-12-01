@@ -909,16 +909,19 @@ export function CryptoMarketRail({
   csrf,
   open,
   onClose,
+  onTrade,
 }: {
   readonly csrf: string;
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly onTrade: (product: Product, side: "buy" | "sell") => void;
 }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [groups, setGroups] = useState<WatchlistGroupRow[]>([]);
   const [activeGroup, setActiveGroup] = useState("");
   const [search, setSearch] = useState("");
   const [streamConnected, setStreamConnected] = useState(false);
+  const [expandedSymbols, setExpandedSymbols] = useState<Set<string>>(new Set());
   const [quoteNow, setQuoteNow] = useState(Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setQuoteNow(Date.now()), 1000);
@@ -1113,27 +1116,46 @@ export function CryptoMarketRail({
         </div>
       </div>
       <div className="market-rail__list">
-        {visibleProducts.map((product) => (
-          <article className="market-rail__contract" key={product.productId}>
-            <div>
-              <strong>{product.symbol}</strong>
-              <small>{product.contractType.replaceAll("_", " ")}</small>
-            </div>
-            <button
-              aria-label={`${savedSymbols.has(product.symbol) ? "Remove" : "Add"} ${product.symbol}`}
-              onClick={() => void toggle(product)}
-              type="button"
-            >
-              {savedSymbols.has(product.symbol) ? "−" : "+"}
-            </button>
-            <dl>
-              <div><dt>Last trade</dt><dd>{product.lastPrice ?? "—"}</dd></div>
-              <div><dt>Bid</dt><dd>{product.bestBid ?? "—"}</dd></div>
-              <div><dt>Mark</dt><dd>{product.markPrice ?? "—"}</dd></div>
-              <div><dt>Ask</dt><dd>{product.bestAsk ?? "—"}</dd></div>
-            </dl>
-          </article>
-        ))}
+        {visibleProducts.map((product) => {
+          const expanded = expandedSymbols.has(product.symbol);
+          return (
+            <article className={`market-rail__contract ${expanded ? "is-expanded" : ""}`} key={product.productId}>
+              <div className="market-rail__contract-heading">
+                <button
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "Collapse" : "Expand"} ${product.symbol}`}
+                  className="market-rail__contract-toggle"
+                  onClick={() => setExpandedSymbols((current) => {
+                    const next = new Set(current);
+                    if (next.has(product.symbol)) next.delete(product.symbol);
+                    else next.add(product.symbol);
+                    return next;
+                  })}
+                  type="button"
+                >
+                  <ChevronDown aria-hidden="true" size={16} />
+                </button>
+                <div>
+                  <strong>{product.symbol}</strong>
+                  <small>{product.contractType.replaceAll("_", " ")}</small>
+                </div>
+              </div>
+              <div className="market-rail__contract-actions">
+                <button aria-label={`Buy ${product.symbol}`} className="is-buy" onClick={() => onTrade(product, "buy")} type="button">B</button>
+                <button aria-label={`Sell ${product.symbol}`} className="is-sell" onClick={() => onTrade(product, "sell")} type="button">S</button>
+                <button aria-label={`Remove ${product.symbol}`} className="is-remove" onClick={() => void toggle(product)} type="button"><Trash2 aria-hidden="true" size={15} /></button>
+              </div>
+              {expanded ? (
+                <dl>
+                  <div><dt>Last trade</dt><dd>{product.lastPrice ?? "—"}</dd></div>
+                  <div><dt>Bid</dt><dd>{product.bestBid ?? "—"}</dd></div>
+                  <div><dt>Mark</dt><dd>{product.markPrice ?? "—"}</dd></div>
+                  <div><dt>Ask</dt><dd>{product.bestAsk ?? "—"}</dd></div>
+                </dl>
+              ) : null}
+            </article>
+          );
+        })}
         {visibleProducts.length === 0 ? (
           <div className="market-rail__empty">
             {search ? "No matching Delta contracts." : "Search and add contracts to this watchlist."}
@@ -1752,12 +1774,16 @@ function OrderTicketDialog({
   readOnlyMode,
   onClose,
   onSubmitted,
+  initialProductId,
+  initialSide,
 }: {
   readonly user: SessionUser;
   readonly csrf: string;
   readonly readOnlyMode: boolean;
   readonly onClose: () => void;
   readonly onSubmitted: () => void;
+  readonly initialProductId?: number;
+  readonly initialSide?: "buy" | "sell";
 }) {
   const canSelectAccount = (account: Account) =>
     account.permission !== "view" &&
@@ -1770,10 +1796,10 @@ function OrderTicketDialog({
   const [products, setProducts] = useState<Product[]>([]);
   const [riskPolicies, setRiskPolicies] = useState<Record<string, RiskPolicyView | null>>({});
   const [accountIds, setAccountIds] = useState<string[]>([]);
-  const [productId, setProductId] = useState("");
+  const [productId, setProductId] = useState(initialProductId ? String(initialProductId) : "");
   const [productSearch, setProductSearch] = useState("");
   const [productPickerOpen, setProductPickerOpen] = useState(false);
-  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [side, setSide] = useState<"buy" | "sell">(initialSide ?? "buy");
   const [contracts, setContracts] = useState("1");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [limitPrice, setLimitPrice] = useState("");
@@ -1986,11 +2012,15 @@ function AccountStatePage({
   user,
   csrf,
   readOnlyMode,
+  initialProductId,
+  initialSide,
 }: {
   readonly mode: "orders" | "positions";
   readonly user: SessionUser;
   readonly csrf: string;
   readonly readOnlyMode: boolean;
+  readonly initialProductId?: number;
+  readonly initialSide?: "buy" | "sell";
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -2008,7 +2038,7 @@ function AccountStatePage({
   const [modifyPrice, setModifyPrice] = useState("");
   const [exitingPosition, setExitingPosition] = useState(false);
   const [cancellingIntentId, setCancellingIntentId] = useState<string | null>(null);
-  const [showOrderTicket, setShowOrderTicket] = useState(false);
+  const [showOrderTicket, setShowOrderTicket] = useState(mode === "orders" && initialProductId !== undefined);
   const [error, setError] = useState<string | null>(null);
   const accountStreamOpen = useRef(false);
   const streamRefreshTimer = useRef<number | null>(null);
@@ -2542,6 +2572,8 @@ function AccountStatePage({
       {mode === "orders" && showOrderTicket ? (
         <OrderTicketDialog
           csrf={csrf}
+          initialProductId={initialProductId}
+          initialSide={initialSide}
           onClose={() => setShowOrderTicket(false)}
           onSubmitted={() => load(accountId)}
           readOnlyMode={readOnlyMode}
@@ -5185,6 +5217,15 @@ function Shell({
     navigate(path);
     setNavigationOpen(false);
   };
+  const orderQuery = new URLSearchParams(location.search);
+  const requestedProductId = Number(orderQuery.get("productId"));
+  const requestedSide = orderQuery.get("side");
+  const initialOrderProductId = Number.isSafeInteger(requestedProductId) && requestedProductId > 0
+    ? requestedProductId
+    : undefined;
+  const initialOrderSide = requestedSide === "buy" || requestedSide === "sell"
+    ? requestedSide
+    : undefined;
   return (
     <div className="hmt-app-shell">
       <header className="hmt-header">
@@ -5280,7 +5321,15 @@ function Shell({
           </nav>
         </aside>
         <button aria-label="Close watchlist" className={`market-rail-backdrop ${watchlistOpen ? "is-open" : ""}`} onClick={() => setWatchlistOpen(false)} type="button" />
-        <CryptoMarketRail csrf={csrf} onClose={() => setWatchlistOpen(false)} open={watchlistOpen} />
+        <CryptoMarketRail
+          csrf={csrf}
+          onClose={() => setWatchlistOpen(false)}
+          onTrade={(product, side) => {
+            navigate(`/orders?productId=${product.productId}&side=${side}`);
+            setWatchlistOpen(false);
+          }}
+          open={watchlistOpen}
+        />
         <main className="hmt-main">
           {session.readOnlyMode ? (
             <div className="mx-6 mt-5 rounded border border-blue-300 bg-blue-50 px-4 py-3 font-semibold text-blue-900">
@@ -5310,6 +5359,9 @@ function Shell({
                 element={
                   <AccountStatePage
                     csrf={csrf}
+                    initialProductId={initialOrderProductId}
+                    initialSide={initialOrderSide}
+                    key={`${initialOrderProductId ?? "none"}-${initialOrderSide ?? "none"}`}
                     mode="orders"
                     readOnlyMode={session.readOnlyMode}
                     user={user}
