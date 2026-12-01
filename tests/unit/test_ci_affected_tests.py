@@ -50,6 +50,51 @@ def test_empty_diff_fails_closed():
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [
+        (
+            "def test_mount():\n assert 'old' in 'mount'",
+            "def test_mount():\n assert 'new' in 'mount'",
+            True,
+        ),
+        ("def test_mount():\n assert 3 == 4", "def test_mount():\n assert 4 == 4", True),
+        ("def test_mount():\n assert True", "def test_mount():\n pass", False),
+        (
+            "def test_mount():\n assert True",
+            "import pytest\ndef test_mount():\n assert True",
+            False,
+        ),
+        ("def test_mount():\n assert True", "def test_mount():\n __import__('plugin')", False),
+    ],
+)
+def test_direct_selection_only_admits_literal_contract_corrections(
+    tmp_path, monkeypatch, before, after, allowed
+):
+    monkeypatch.chdir(tmp_path)
+    path = "tests/unit/test_deployment_profiles.py"
+    file = tmp_path / path
+    file.parent.mkdir(parents=True)
+    file.write_text(after)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, before, "")
+    )
+    assert ci_affected_tests.direct_tests((path,), "base") == ((path,) if allowed else ())
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        (),
+        ("tests/conftest.py",),
+        ("src/example.py",),
+        ("tests/unit/test_deployment_profiles.py", "src/example.py"),
+    ],
+)
+def test_direct_selection_rejects_mixed_or_unreviewed_changes(paths):
+    assert ci_affected_tests.direct_tests(paths, "base") == ()
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "src/hmt_crypto/api/platform_auth.py",

@@ -22,6 +22,34 @@ SENSITIVE_NAMES = ("auth", "security", "secret", "session", "sign", "crypto", "c
 SELECTABLE_PREFIXES = ("src/", "tests/", "tools/")
 NON_CODE_PREFIXES = ("docs/", "ui/")
 NON_CODE_SUFFIXES = frozenset({".md", ".txt"})
+# Reviewed self-contained deployment contract modules, not fixtures or helpers.
+DIRECT_TESTS = frozenset(
+    {"tests/unit/test_deployment_profiles.py", "tests/unit/test_ops_start_ui.py"}
+)
+
+
+def direct_tests(paths: tuple[str, ...], base: str) -> tuple[str, ...]:
+    """Cache-independent selection for literal-only contract-test corrections."""
+    if not paths or not set(paths) <= DIRECT_TESTS:
+        return ()
+    try:
+        for path in paths:
+            previous = subprocess.run(
+                ["git", "show", f"{base}:{path}"], check=True, capture_output=True, text=True
+            ).stdout
+            trees = [ast.parse(previous), ast.parse(Path(path).read_text())]
+            for tree in trees:
+                if risky(tree):
+                    return ()
+                # Do not admit import, fixture, call or test-structure changes.
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant):
+                        node.value = None
+            if ast.dump(trees[0]) != ast.dump(trees[1]):
+                return ()
+    except (OSError, SyntaxError, UnicodeError, subprocess.SubprocessError):
+        return ()
+    return tuple(sorted(set(paths)))
 
 
 def requires_full_suite(paths: tuple[str, ...]) -> tuple[bool, str]:
@@ -71,13 +99,18 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True)
     args = parser.parse_args()
+    selected: tuple[str, ...] = ()
     try:
         if not args.base or set(args.base) == {"0"}:
             raise ValueError("missing diff base")
-        full, reason = requires_full_suite(changed_paths(args.base))
+        paths = changed_paths(args.base)
+        full, reason = requires_full_suite(paths)
+        if not full:
+            selected = direct_tests(paths, args.base)
     except (ValueError, OSError, subprocess.SubprocessError):
         full, reason = True, "diff unavailable; complete offline fallback required"
-    print(f"mode={'full' if full else 'affected'}")
+    print(f"mode={'direct' if selected else 'full' if full else 'affected'}")
+    print(f"tests={' '.join(selected)}")
     print(f"reason={reason}")
     return 0
 

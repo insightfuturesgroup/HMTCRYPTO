@@ -118,6 +118,7 @@ jobs:
           DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python -m tools.ci_affected_tests --base "$DIFF_BASE" >> "$GITHUB_OUTPUT"
       - id: testmon-cache
+        if: steps.selection.outputs.mode != 'direct'
         uses: actions/cache/restore@v4
         with:
           path: test-results/.testmondata
@@ -136,6 +137,7 @@ jobs:
       - name: Run affected tests or fail closed to complete offline suite
         env:
           SELECTION_MODE: ${{ steps.selection.outputs.mode }}
+          DIRECT_TESTS: ${{ steps.selection.outputs.tests }}
           MATCHED_CACHE_KEY: ${{ steps.testmon-cache.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
@@ -147,7 +149,16 @@ jobs:
             --ignore=tests/integration/test_migration_postgresql_acceptance.py
             --ignore=tests/integration/test_repository_postgresql_acceptance.py
           )
-          if [[ "$SELECTION_MODE" == 'full' || -z "$MATCHED_CACHE_KEY" ]]; then
+          if [[ "$SELECTION_MODE" == 'direct' ]]; then
+            echo 'INFO: reviewed literal-only contract tests; no testmon cache required'
+            read -ra selected <<< "$DIRECT_TESTS"
+            [[ ${#selected[@]} -gt 0 ]] || exit 1
+            docker run --rm --network none \
+              -v "$PWD/test-results:/test-results" \
+              hmt-crypto-test:${{ github.sha }} \
+              python -m pytest -q -rs "${selected[@]}" \
+                --junitxml=/test-results/affected-suite.xml
+          elif [[ "$SELECTION_MODE" == 'full' || -z "$MATCHED_CACHE_KEY" ]]; then
             echo 'INFO: complete offline fallback selected'
             docker run --rm --network none \
               -v "$PWD/test-results:/test-results" \

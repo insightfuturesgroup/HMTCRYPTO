@@ -48,3 +48,11 @@ def test_non_backend_prs_skip_python_jobs_without_disabling_full_detector():
     assert "backend_changed=true" in VERIFY
     assert "cache-from: type=gha,scope=test-image" in VERIFY
     assert "github.ref == 'refs/heads/main'" in VERIFY
+
+
+def test_direct_contract_tests_run_before_cold_cache_fallback_and_keep_safety():
+    assert VERIFY.index("SELECTION_MODE\" == 'direct'") < VERIFY.index("SELECTION_MODE\" == 'full'")
+    assert "if: steps.selection.outputs.mode != 'direct'" in VERIFY
+    assert '"${selected[@]}"' in VERIFY
+    assert "Run mandatory non-PostgreSQL safety tests" in VERIFY
+    assert "--testmon-noselect" in VERIFY

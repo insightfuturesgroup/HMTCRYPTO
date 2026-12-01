@@ -28,3 +28,17 @@ The complete suite runs after every push to `main`, every day at 02:00 IST
 the dependency database only after success. Production ARM64 image publication
 must find a successful full `main` verification for the exact requested SHA.
 Selection therefore shortens feedback; it does not weaken release admission.
+
+## Cache-independent contract-test corrections
+
+Literal-only corrections to `tests/unit/test_deployment_profiles.py` and
+`tests/unit/test_ops_start_ui.py` run those changed modules directly, plus the
+mandatory safety suite. No testmon cache is needed for this narrow path. The
+classifier compares the entire PR against its base, not only the latest commit.
+Any other changed file, changed test structure/import/call, missing base file,
+parse error, dynamic loading or SQL pattern rejects direct selection. The
+normal conservative fallback then applies. Main/nightly full runs are unchanged.
+
+This does not shorten a mixed API/database/deployment PR just because its latest
+commit fixes a test. It also does not promise a 5-minute release: mandatory safety,
+image build and other applicable jobs still run. Measure their durations separately.
