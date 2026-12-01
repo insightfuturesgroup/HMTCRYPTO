@@ -23,6 +23,7 @@ jobs:
     outputs:
       run: ${{ steps.choose.outputs.run }}
       full: ${{ steps.choose.outputs.full }}
+      backend_changed: ${{ steps.classify.outputs.backend_changed }}
       ui_changed: ${{ steps.classify.outputs.ui_changed }}
       pg_relevant: ${{ steps.classify.outputs.pg_relevant }}
       release_gate: ${{ steps.classify.outputs.release_gate }}
@@ -52,6 +53,9 @@ jobs:
               echo 'run=true' >> "$GITHUB_OUTPUT"
             fi
           fi
+      - name: Reject environment identifiers even when application tests are skipped
+        if: steps.choose.outputs.run == 'true'
+        run: python tools/check_public_identifiers.py
       - id: classify
         name: Classify release and job relevance conservatively
         env:
@@ -61,13 +65,13 @@ jobs:
           args=()
           [[ "$FULL" == true ]] && args+=(--full)
           if ! python -m tools.ci_release_selection --base "$DIFF_BASE" "${args[@]}" >> "$GITHUB_OUTPUT"; then
-            printf '%s\n' 'ui_changed=true' 'pg_relevant=true' 'release_gate=wait-for-full' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'backend_changed=true' 'ui_changed=true' 'pg_relevant=true' 'release_gate=wait-for-full' >> "$GITHUB_OUTPUT"
             printf '%s\n' 'Classification failed: all checks required; no source exemptions.' >> "$GITHUB_STEP_SUMMARY"
           fi
   backend:
     timeout-minutes: 25
     needs: event-policy
-    if: needs.event-policy.outputs.run == 'true'
+    if: needs.event-policy.outputs.run == 'true' && (needs.event-policy.outputs.full == 'true' || needs.event-policy.outputs.backend_changed != 'false')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +106,7 @@ jobs:
   affected-tests:
     timeout-minutes: 90
     needs: event-policy
-    if: needs.event-policy.outputs.run == 'true' && needs.event-policy.outputs.full != 'true'
+    if: needs.event-policy.outputs.run == 'true' && needs.event-policy.outputs.full != 'true' && needs.event-policy.outputs.backend_changed != 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +116,7 @@ jobs:
         name: Classify dependency selection safety
         env:
           DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python tools/ci_affected_tests.py --base "$DIFF_BASE" >> "$GITHUB_OUTPUT"
+        run: python -m tools.ci_affected_tests --base "$DIFF_BASE" >> "$GITHUB_OUTPUT"
       - id: testmon-cache
         uses: actions/cache/restore@v4
         with:

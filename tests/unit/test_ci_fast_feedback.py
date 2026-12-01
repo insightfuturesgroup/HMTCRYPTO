@@ -28,7 +28,7 @@ def test_full_suite_and_dependency_cache_are_both_preserved():
 
 
 def test_pr_selection_fails_closed_and_keeps_mandatory_safety():
-    assert "tools/ci_affected_tests.py" in VERIFY
+    assert "tools.ci_affected_tests" in VERIFY
     assert "cache-matched-key" in VERIFY
     assert "SELECTION_MODE\" == 'full'" in VERIFY
     assert "-m safety" in VERIFY
@@ -39,3 +39,12 @@ def test_ecr_admission_requires_successful_full_main_run():
     assert "verify.yml/runs" in ECR
     assert "postgres-acceptance" in ECR
     assert 'conclusion == "success"' in ECR
+
+
+def test_non_backend_prs_skip_python_jobs_without_disabling_full_detector():
+    for name in ("backend", "affected-tests"):
+        job = VERIFY.split(f"\n  {name}:\n", 1)[1].split("    runs-on:", 1)[0]
+        assert "needs.event-policy.outputs.backend_changed != 'false'" in job
+    assert "backend_changed=true" in VERIFY
+    assert "cache-from: type=gha,scope=test-image" in VERIFY
+    assert "github.ref == 'refs/heads/main'" in VERIFY

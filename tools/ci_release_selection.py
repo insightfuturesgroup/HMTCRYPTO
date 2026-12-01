@@ -26,6 +26,7 @@ def snapshot(ref: str) -> dict[str, str]:
 def select(base: str, full: bool) -> dict[str, str]:
     result = {
         "mode": "full",
+        "backend_changed": "true",
         "ui_changed": "true",
         "pg_relevant": "true",
         "release_gate": "wait-for-full",
@@ -40,6 +41,22 @@ def select(base: str, full: bool) -> dict[str, str]:
         paths = git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines()
         if not paths:
             return result
+        # Only reviewed documentation locations and UI files qualify for skipping
+        # Python tests. Package data named *.md under src/ is still executable input.
+        non_backend = all(
+            path.startswith(("docs/", "ui/")) or ("/" not in path and path.endswith(".md"))
+            for path in paths
+        )
+        if non_backend and "docs/release-gate.md" not in paths:
+            result.update(
+                mode="affected",
+                backend_changed="false",
+                ui_changed=str(any(p.startswith("ui/") for p in paths)).lower(),
+                pg_relevant="false",
+                release_gate="fast",
+                release_reason="documentation or UI-only change; no Python tests required",
+            )
+            return result
         before, after = snapshot(base), snapshot("HEAD")
         connected_before, uncertain_before = graph(before)
         connected_after, uncertain_after = graph(after)
@@ -52,7 +69,9 @@ def select(base: str, full: bool) -> dict[str, str]:
                 return result
             if path == "docs/release-gate.md":
                 return result
-            if not (path.startswith(("docs/", "ui/")) or path.endswith(".md")):
+            if not (
+                path.startswith(("docs/", "ui/")) or ("/" not in path and path.endswith(".md"))
+            ):
                 return result
         result.update(
             mode="affected",

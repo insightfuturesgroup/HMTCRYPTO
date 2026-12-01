@@ -46,3 +46,29 @@ def test_missing_diff_fails_closed():
     result = select("", False)
     assert result["mode"] == "full"
     assert result["pg_relevant"] == "true"
+
+
+@pytest.mark.parametrize(
+    ("paths", "backend", "ui", "pg"),
+    [
+        (["docs/guide.md"], "false", "false", "false"),
+        (["README.md"], "false", "false", "false"),
+        (["ui/src/App.tsx"], "false", "true", "false"),
+        (["src/hmt_crypto/data.md"], "true", "true", "true"),
+        (["docs/release-gate.md"], "true", "true", "true"),
+        (["ui/src/App.tsx", "src/hmt_crypto/db.py"], "true", "true", "true"),
+        (["unknown.json"], "true", "true", "true"),
+        (["unknown/package.md"], "true", "true", "true"),
+    ],
+)
+def test_risk_tiers_skip_only_known_non_backend_changes(monkeypatch, paths, backend, ui, pg):
+    monkeypatch.setattr("tools.ci_release_selection.git", lambda *args: "\n".join(paths))
+    monkeypatch.setattr("tools.ci_release_selection.snapshot", lambda ref: {})
+    result = select("abc123", False)
+    assert result["backend_changed"] == backend
+    assert result["ui_changed"] == ui
+    assert result["pg_relevant"] == pg
+
+
+def test_full_event_does_not_skip_docs_tests():
+    assert select("abc123", True)["backend_changed"] == "true"

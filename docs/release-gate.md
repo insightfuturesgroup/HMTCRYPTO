@@ -9,6 +9,27 @@ the existing release workflow still requires successful full main verification.
 
 ## Eligibility
 
+### Test selection amendment — 2026-12-01
+
+The owner approved risk-based PR testing, not a changed-line-count threshold.
+Documentation-only PRs skip application tests. UI-only PRs run UI type checks,
+lint, tests and build, without Python or PostgreSQL tests. Mixed changes retain
+all applicable checks. Documentation in source/package-data directories and
+changes to this policy are not treated as documentation-only exemptions.
+
+Backend PRs retain dependency-selected tests and mandatory safety tests. Database,
+authentication, credentials, trading and uncertain changes retain full relevant
+coverage; SQL strings and dynamic loading force the offline fallback. PostgreSQL
+classification remains conservative: no backend source path is exempt yet.
+The UI suite is currently run in full rather than introducing an unverified UI
+dependency selector.
+
+Keep cache reuse: a missing testmon cache still requires the offline fallback.
+There is no separate cache-warming job. The nightly full verification remains a
+mandatory detector and refreshes caches as a by-product, not a release prerequisite.
+Full post-merge verification remains unchanged. No deployment workflow or
+branch-protection setting is changed by this amendment.
+
 Require backend, affected-tests (including mandatory `-m safety`), UI when
 relevant, PostgreSQL acceptance when relevant, and deployment-shape checks.
 Require the tested integration result; never substitute a green earlier commit.
