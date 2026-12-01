@@ -50,6 +50,7 @@ from hmt_crypto.api.live_submission import (
     require_transition,
     submission_event_sha256,
 )
+from hmt_crypto.api.market_events import market_events
 from hmt_crypto.api.platform_auth import (
     AuthenticationRejected,
     AuthenticationUnavailable,
@@ -604,6 +605,10 @@ def install_platform_routes(
         header = request.headers.get("x-csrf-token")
         if cookie is None or header is None or not hmac.compare_digest(cookie, header):
             raise HTTPException(status_code=403, detail="csrf_rejected")
+
+    def require_manual_trading_allowed() -> None:
+        if settings.tradingview_only:
+            raise HTTPException(status_code=409, detail="manual_trading_disabled")
 
     def require_trading_writes_allowed() -> None:
         if settings.private_read_only:
@@ -3041,28 +3046,12 @@ def install_platform_routes(
 
         await principal(request)
 
-        async def events() -> AsyncIterator[str]:
-            initial = await market_products_payload()
-            encoded = json.dumps(initial, separators=(",", ":"))
-            yield f"event: market\ndata: {encoded}\n\n"
-            try:
-                async for payload in subscribe_json(MARKET_CHANNEL):
-                    if await request.is_disconnected():
-                        return
-                    encoded = json.dumps(payload, separators=(",", ":"))
-                    yield f"event: market\ndata: {encoded}\n\n"
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                previous_token = ""
-                while not await request.is_disconnected():
-                    token = await market_change_token()
-                    if token != previous_token:
-                        previous_token = token
-                        payload = await market_products_payload()
-                        encoded = json.dumps(payload, separators=(",", ":"))
-                        yield f"event: market\ndata: {encoded}\n\n"
-                    await asyncio.sleep(5)
+        def events() -> AsyncIterator[str]:
+            return market_events(
+                market_products_payload,
+                lambda: subscribe_json(MARKET_CHANNEL),
+                request.is_disconnected,
+            )
 
         return StreamingResponse(
             events(),
@@ -3426,6 +3415,7 @@ def install_platform_routes(
 
     @app.post("/api/v1/trading/previews")
     async def create_order_preview(body: OrderPreviewBody, request: Request) -> dict[str, object]:
+        require_manual_trading_allowed()
         require_trading_writes_allowed()
         actor = await principal(request, mutation=True)
         request_id = UUID(_request_id(request))
@@ -3798,6 +3788,7 @@ def install_platform_routes(
 
     @app.post("/api/v1/trading/intents")
     async def admit_order_intent(body: OrderIntentBody, request: Request) -> dict[str, object]:
+        require_manual_trading_allowed()
         require_trading_writes_allowed()
         actor = await principal(request, mutation=True)
         request_id = UUID(_request_id(request))
@@ -4408,6 +4399,8 @@ def install_platform_routes(
 
     @app.post("/api/v1/trading/actions")
     async def create_order_action(body: OrderActionBody, request: Request) -> dict[str, object]:
+        if body.action != "cancel":
+            require_manual_trading_allowed()
         require_trading_writes_allowed()
         actor = await principal(request, mutation=True)
         request_id = UUID(_request_id(request))
@@ -6186,6 +6179,7 @@ def install_platform_routes(
 
     @app.post("/api/v1/gtt")
     async def create_gtt(body: GttBody, request: Request) -> dict[str, object]:
+        require_manual_trading_allowed()
         require_trading_writes_allowed()
         actor = await principal(request, mutation=True)
         request_id = _request_id(request)
