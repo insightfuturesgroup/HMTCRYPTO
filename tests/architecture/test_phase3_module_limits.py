@@ -63,6 +63,8 @@ TEST_SUPPORT = {
     "tests/unit/test_delta_orderbook_properties.py",
     "tests/unit/test_market_connection_attempt_governor.py",
     "tests/unit/test_market_data_contracts.py",
+    "tests/unit/test_market_events.py",
+    "tests/unit/test_market_release.py",
     "tests/unit/test_market_persistence_probe.py",
     "tests/unit/test_market_readiness.py",
     "tests/unit/test_market_reconnect_policy.py",
