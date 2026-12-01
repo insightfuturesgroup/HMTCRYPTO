@@ -5,9 +5,10 @@ Scope: dedicated public trade/book/mark display, timestamp-aware merging and
 separate Last trade/Mark labels. See [implementation evidence](REALTIME_QUOTES.md).
 This is separate from PR6's exact-tree exception; its guard remains unchanged.
 
-The owner requested the fix and deployment without another full-suite run.
-Before merge/deployment, confirm this new exact-tree targeted release scope with
-the owner. Do not describe the PR6 approval as approval for this new SHA.
+The owner requested this streaming fix and deployment on 2026-12-01, with the
+existing no-full-suite constraint. This new bounded profile implements that
+request; PR6's earlier approval and immutable guard are not reused to admit new
+source. Deployment still requires successful exact merged-SHA targeted evidence.
 
 The manual `realtime_recovery=true` verification profile pins this application
 tree, verifies the original green baseline and exact previous deployed run
