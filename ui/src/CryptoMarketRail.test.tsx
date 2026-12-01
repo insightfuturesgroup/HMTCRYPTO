@@ -23,14 +23,17 @@ function emit(value: object) {
 it("renders live last trade separately from mark and protects it from recovery snapshots", async () => {
   render(<CryptoMarketRail csrf="fake-csrf" open onClose={() => {}} />);
   await screen.findByText("BTCUSD");
+  expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   expect(screen.getByText("Last trade")).toBeInTheDocument();
   expect(screen.getByText("Mark 100")).toBeInTheDocument();
   emit({ quotes: [{ productId: 1, lastPrice: "103.123456789012345678", lastTradeAt: new Date().toISOString() }] });
+  expect(screen.getByRole("status")).toHaveTextContent("Live");
   expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
   expect(screen.getByText("Mark 100")).toBeInTheDocument();
   expect(screen.queryByText(/\d+s ago/)).not.toBeInTheDocument();
   emit({ products: [product] });
   expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
   act(() => listeners.error(new MessageEvent("error")));
+  expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   expect(screen.getByText(/Stale/)).toBeInTheDocument();
 });

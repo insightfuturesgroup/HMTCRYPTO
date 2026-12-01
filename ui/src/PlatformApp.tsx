@@ -1065,7 +1065,13 @@ export function CryptoMarketRail({
           <X size={20} />
         </button>
       </div>
-      <p role="status">{streamConnected ? "Price stream connected" : "Price stream reconnecting; prices may be delayed"}</p>
+      <p
+        className={`market-rail__stream-status ${streamConnected ? "is-live" : "is-disconnected"}`}
+        role="status"
+      >
+        <span aria-hidden="true" />
+        {streamConnected ? "Live" : "Disconnected"}
+      </p>
       <div className="market-rail__indices">
         {featured.map((product) => (
           <div key={product.productId}>

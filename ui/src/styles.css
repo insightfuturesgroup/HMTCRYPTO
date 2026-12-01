@@ -248,6 +248,10 @@
 
 .market-rail { width: 330px; flex-basis: 330px; }
 .market-rail__mobile-heading { display: none; }
+.market-rail__stream-status { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--hmt-border); font-size: 11px; font-weight: 700; }
+.market-rail__stream-status > span { width: 8px; height: 8px; border-radius: 50%; background: currentcolor; }
+.market-rail__stream-status.is-live { color: var(--hmt-positive); }
+.market-rail__stream-status.is-disconnected { color: var(--hmt-negative); }
 .market-rail__indices { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--hmt-border); }
 .market-rail__indices > div { display: grid; min-width: 0; gap: 2px; padding: 12px 14px; border-right: 1px solid var(--hmt-border); }
 .market-rail__indices > div:last-child { border-right: 0; }
