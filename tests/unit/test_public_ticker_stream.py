@@ -16,7 +16,12 @@ from hmt_crypto.exchange.delta.catalog_models import CatalogSnapshot, CatalogSou
 from hmt_crypto.exchange.delta.wire_schemas import parse_product
 from hmt_crypto.market_data.contracts import TickerObservation
 from hmt_crypto.market_data.primitives import MarketSource
-from hmt_crypto.worker.public_ticker_stream import _coalesce_latest, _connection
+from hmt_crypto.worker.public_ticker_stream import (
+    DATABASE_CHECKPOINT_SECONDS,
+    QuotePersistenceCoordinator,
+    _coalesce_latest,
+    _connection,
+)
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "delta"
 
@@ -53,6 +58,25 @@ def test_coalesce_latest_discards_backlog_without_losing_newest_product_value() 
 
     assert [row.product_id for row in coalesced] == [1, 2]
     assert [row.mark_price for row in coalesced] == [Decimal("11"), Decimal("21")]
+
+
+def test_persistence_coordinator_deduplicates_producers_at_freshness_boundary() -> None:
+    persistence = QuotePersistenceCoordinator()
+
+    assert persistence.is_due(now=100.0, interval=DATABASE_CHECKPOINT_SECONDS)
+    persistence.mark_complete(now=100.0)
+
+    # A second producer cannot rewrite the same full catalogue inside the
+    # shared durability interval.
+    assert not persistence.is_due(now=113.999, interval=DATABASE_CHECKPOINT_SECONDS)
+    assert persistence.is_due(now=114.0, interval=DATABASE_CHECKPOINT_SECONDS)
+
+
+def test_persistence_coordinator_preserves_one_second_database_fallback() -> None:
+    persistence = QuotePersistenceCoordinator(last_checkpoint=100.0)
+
+    assert not persistence.is_due(now=100.999, interval=1.0)
+    assert persistence.is_due(now=101.0, interval=1.0)
 
 
 def _catalogue() -> CatalogSnapshot:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -53,9 +54,26 @@ _QUEUE_LIMIT = 10_000
 _COALESCE_SECONDS = 0.1
 # Redis carries sub-second UI updates. PostgreSQL is the durable recovery
 # checkpoint, not the browser transport, so avoid rewriting the full catalogue
-# every ten seconds while the fast path is healthy.
-_DATABASE_CHECKPOINT_SECONDS = 30.0
+# redundantly while the fast path is healthy.
+# Database-backed admission treats quotes older than 15 seconds as stale. Leave
+# one second of scheduling headroom while ensuring the REST poller and public
+# stream share a single durable-checkpoint clock.
+DATABASE_CHECKPOINT_SECONDS = 14.0
 _ConnectFactory = Callable[..., Any]
+
+
+@dataclass
+class QuotePersistenceCoordinator:
+    """Serialize producers and suppress duplicate full-catalogue checkpoints."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_checkpoint: float | None = None
+
+    def is_due(self, *, now: float, interval: float) -> bool:
+        return self.last_checkpoint is None or now - self.last_checkpoint >= interval
+
+    def mark_complete(self, *, now: float) -> None:
+        self.last_checkpoint = now
 
 
 def _coalesce_latest(rows: list[TickerObservation]) -> list[TickerObservation]:
@@ -71,11 +89,16 @@ async def _persist_batch(
     database: Database,
     runtime: ControlRuntimeSettings,
     rows: list[TickerObservation],
-    persistence_lock: asyncio.Lock,
-) -> None:
+    persistence: QuotePersistenceCoordinator,
+    *,
+    checkpoint_interval: float,
+) -> bool:
     latest = {row.product_id: row for row in rows}
     updated = datetime.now(UTC)
-    async with persistence_lock:
+    async with persistence.lock:
+        checkpoint_time = time.monotonic()
+        if not persistence.is_due(now=checkpoint_time, interval=checkpoint_interval):
+            return False
         async with database.transaction() as session:
             insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
             quote_values = [
@@ -109,17 +132,18 @@ async def _persist_batch(
                     },
                 )
                 await session.execute(statement)
+        persistence.mark_complete(now=checkpoint_time)
+        return True
 
 
 async def _consume(
     database: Database,
     runtime: ControlRuntimeSettings,
     queue: asyncio.Queue[PublicQuote],
-    persistence_lock: asyncio.Lock,
+    persistence: QuotePersistenceCoordinator,
     stop: asyncio.Event,
 ) -> None:
     logger = get_logger("worker.market.websocket")
-    last_checkpoint = 0.0
     durable_latest: dict[int, TickerObservation] = {}
     projection = QuoteProjection()
     while not stop.is_set():
@@ -147,21 +171,21 @@ async def _consume(
             except Exception:
                 redis_available = False
                 logger.warning("public_market_fast_path_unavailable")
-            monotonic = time.monotonic()
-            checkpoint_interval = _DATABASE_CHECKPOINT_SECONDS if redis_available else 1.0
-            if durable_latest and monotonic - last_checkpoint >= checkpoint_interval:
-                await _persist_batch(
+            checkpoint_interval = DATABASE_CHECKPOINT_SECONDS if redis_available else 1.0
+            database_checkpoint = False
+            if durable_latest:
+                database_checkpoint = await _persist_batch(
                     database,
                     runtime,
                     list(durable_latest.values()),
-                    persistence_lock,
+                    persistence,
+                    checkpoint_interval=checkpoint_interval,
                 )
-                last_checkpoint = monotonic
             logger.info(
                 "public_market_batch_published",
                 observation_count=len(pending),
                 product_count=len(quotes),
-                database_checkpoint=monotonic == last_checkpoint,
+                database_checkpoint=database_checkpoint,
             )
         except asyncio.CancelledError:
             raise
@@ -291,7 +315,7 @@ async def run_public_ticker_stream(
     database: Database,
     *,
     stop: asyncio.Event,
-    persistence_lock: asyncio.Lock,
+    persistence: QuotePersistenceCoordinator,
     connect_factory: _ConnectFactory = websocket_connect,
 ) -> None:
     """Supervise chunked ticker subscriptions and durable quote publication."""
@@ -323,7 +347,7 @@ async def run_public_ticker_stream(
     queue: asyncio.Queue[PublicQuote] = asyncio.Queue(maxsize=_QUEUE_LIMIT)
     snapshot_id = uuid4()
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(_consume(database, runtime, queue, persistence_lock, stop))
+        tasks.create_task(_consume(database, runtime, queue, persistence, stop))
         for chunk in chunks:
             tasks.create_task(
                 _connection(
@@ -339,4 +363,8 @@ async def run_public_ticker_stream(
             )
 
 
-__all__ = ["run_public_ticker_stream"]
+__all__ = [
+    "DATABASE_CHECKPOINT_SECONDS",
+    "QuotePersistenceCoordinator",
+    "run_public_ticker_stream",
+]
