@@ -1,3 +1,4 @@
+import { mergePriceFields, type PriceFields } from "./marketQuoteMerge";
 import { quoteIsFresh, quoteAge } from "./quoteFreshness";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -101,7 +102,7 @@ interface Account {
   exitsEnabled: boolean;
 }
 
-interface Product {
+interface Product extends PriceFields {
   productId: number;
   symbol: string;
   contractType: string;
@@ -904,7 +905,7 @@ function StatusBadge({
   );
 }
 
-function CryptoMarketRail({
+export function CryptoMarketRail({
   csrf,
   open,
   onClose,
@@ -929,7 +930,10 @@ function CryptoMarketRail({
       request<{ products: Product[] }>("/api/v1/market/products"),
       request<{ groups: WatchlistGroupRow[] }>("/api/v1/market/watchlists"),
     ]).then(([market, saved]) => {
-      setProducts(market.products);
+      setProducts((current) => {
+        const prior = new Map(current.map((product) => [product.productId, product]));
+        return market.products.map((product) => mergePriceFields(prior.get(product.productId) ?? product, product));
+      });
       setGroups(saved.groups);
       setActiveGroup((current) => current || saved.groups[0]?.id || "");
     });
@@ -947,12 +951,16 @@ function CryptoMarketRail({
         };
         setStreamConnected(true);
         if (value.products) {
-          setProducts(value.products);
+          const incoming = value.products;
+          setProducts((current) => {
+            const prior = new Map(current.map((product) => [product.productId, product]));
+            return incoming.map((product) => mergePriceFields(prior.get(product.productId) ?? product, product));
+          });
         } else if (value.quotes) {
           const updates = new Map(value.quotes.map((quote) => [quote.productId, quote]));
           setProducts((current) => current.map((product) => {
             const quote = updates.get(product.productId);
-            return quote ? { ...product, ...quote } : product;
+            return quote ? mergePriceFields(product, quote) : product;
           }));
         }
       } catch {
@@ -1062,9 +1070,11 @@ function CryptoMarketRail({
         {featured.map((product) => (
           <div key={product.productId}>
             <small>{product.symbol}</small>
-            <strong>{product.markPrice ?? "—"}</strong>
-            <span className={quoteIsFresh(product.observedAt, product.quoteFresh, streamConnected, quoteNow) ? "is-fresh" : "is-stale"}>
-              {quoteIsFresh(product.observedAt, product.quoteFresh, streamConnected, quoteNow) ? "Fresh" : "Stale"} · {quoteAge(product.observedAt, quoteNow)}
+            <small>Last trade</small>
+            <strong>{product.lastPrice ?? "—"}</strong>
+            <small>Mark {product.markPrice ?? "—"}</small>
+            <span className={quoteIsFresh(product.lastTradeAt ?? null, true, streamConnected, quoteNow) ? "is-fresh" : "is-stale"}>
+              {quoteIsFresh(product.lastTradeAt ?? null, true, streamConnected, quoteNow) ? "Fresh" : "Stale"} · {product.lastTradeAt ? quoteAge(product.lastTradeAt, quoteNow) : "Waiting for trade"}
             </span>
           </div>
         ))}
@@ -1111,6 +1121,7 @@ function CryptoMarketRail({
               {savedSymbols.has(product.symbol) ? "−" : "+"}
             </button>
             <dl>
+              <div><dt>Last trade</dt><dd>{product.lastPrice ?? "—"}</dd><small>{product.lastTradeAt ? quoteAge(product.lastTradeAt, quoteNow) : "Waiting for trade"}</small></div>
               <div><dt>Bid</dt><dd>{product.bestBid ?? "—"}</dd></div>
               <div><dt>Mark</dt><dd>{product.markPrice ?? "—"}</dd></div>
               <div><dt>Ask</dt><dd>{product.bestAsk ?? "—"}</dd></div>
