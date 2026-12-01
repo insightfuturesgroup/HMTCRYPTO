@@ -471,6 +471,7 @@ async def test_long_cancellation_absorbing_backend_is_bounded_and_not_blindly_re
     database, scope, command_id = await _database(tmp_path, flatten=False)
     entered = asyncio.Event()
     release = asyncio.Event()
+    finished = asyncio.Event()
     calls = 0
     original = DurablePaperKillActionBackend.execute
 
@@ -485,7 +486,10 @@ async def test_long_cancellation_absorbing_backend_is_bounded_and_not_blindly_re
             await release.wait()
         except asyncio.CancelledError:
             await release.wait()
-        return await original(self, invocation)
+        try:
+            return await original(self, invocation)
+        finally:
+            finished.set()
 
     monkeypatch.setattr(DurablePaperKillActionBackend, "execute", long_execute)
     backend = DurablePaperKillActionBackend(database, scope)
@@ -510,6 +514,9 @@ async def test_long_cancellation_absorbing_backend_is_bounded_and_not_blindly_re
 
         await _expire_claim(database, command_id)
         release.set()
+        # Await the fake action's committed result before another SQLite writer.
+        # This tests bounded authority reuse, not concurrent SQLite write locking.
+        await asyncio.wait_for(finished.wait(), timeout=10)
         resumed = KillWorkflowWorker(
             database,
             scope,
@@ -522,6 +529,8 @@ async def test_long_cancellation_absorbing_backend_is_bounded_and_not_blindly_re
         assert calls == 1
     finally:
         release.set()
+        if entered.is_set():
+            await asyncio.wait_for(finished.wait(), timeout=10)
         await database.aclose()
 
 

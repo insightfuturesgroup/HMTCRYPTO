@@ -23,6 +23,12 @@ on:
         default: ""
         type: string
 
+      realtime_run_id:
+        description: Optional exact-SHA realtime display verification run
+        required: false
+        default: ""
+        type: string
+
 permissions:
   actions: read
   contents: read
@@ -64,6 +70,7 @@ jobs:
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
           RECOVERY_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id || '' }}
           MARKET_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.market_run_id || '' }}
+          REALTIME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.realtime_run_id || '' }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME }}
           ECR_API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
@@ -74,7 +81,12 @@ jobs:
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git merge-base --is-ancestor HEAD origin/main
-          if [[ -n "$MARKET_RUN_ID" ]]; then
+          if [[ -n "$REALTIME_RUN_ID" ]]; then
+            test -z "$RECOVERY_RUN_ID"
+            test -z "$MARKET_RUN_ID"
+            [[ "$REALTIME_RUN_ID" =~ ^[0-9]+$ ]]
+            PYTHONPATH=. python tools/realtime_release.py --release-run "$REALTIME_RUN_ID"
+          elif [[ -n "$MARKET_RUN_ID" ]]; then
             test -z "$RECOVERY_RUN_ID"
             [[ "$MARKET_RUN_ID" =~ ^[0-9]+$ ]]
             PYTHONPATH=. python tools/market_release.py --release-run "$MARKET_RUN_ID"

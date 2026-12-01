@@ -134,3 +134,72 @@ async def test_connection_requires_ack_then_publishes_catalogue_bound_ticker() -
         '{"type":"subscribe","payload":{"channels":[{"name":"ticker","symbols":["XBTUSD_CAT"]}]}}',
         '{"type":"enable_heartbeat"}',
     ]
+
+
+@pytest.mark.asyncio
+async def test_fast_channels_are_acknowledged_and_each_observation_reaches_queue():
+    from hmt_crypto.market_data.contracts import (
+        L1Observation,
+        MarkObservation,
+        PublicTradeObservation,
+    )
+
+    stop = asyncio.Event()
+    socket = _Socket(stop)
+    socket.frames = [
+        json.dumps(
+            {
+                "type": "subscriptions",
+                "channels": [
+                    {"name": "ticker", "symbols": ["XBTUSD_CAT"]},
+                    {"name": "ob_l1", "symbols": ["XBTUSD_CAT"]},
+                    {"name": "trades", "symbols": ["XBTUSD_CAT"]},
+                    {"name": "mark_price", "symbols": ["MARK:XBTUSD_CAT"]},
+                ],
+            }
+        ),
+        json.dumps(
+            {
+                "type": "ob_l1",
+                "sy": "XBTUSD_CAT",
+                "ts": 1793872800000000,
+                "lts": 1793872800000000,
+                "ap": "101",
+                "as": 1,
+                "bp": "100",
+                "bs": 2,
+            }
+        ),
+        json.dumps(
+            {
+                "type": "trades",
+                "sy": "XBTUSD_CAT",
+                "ts": 1793872800000000,
+                "t": 1793872800000000,
+                "p": "100.5",
+                "s": 1,
+                "r": "m",
+            }
+        ),
+        json.dumps(
+            {"type": "mark_price", "sy": "MARK:XBTUSD_CAT", "ts": 1793872800000000, "p": "100.25"}
+        ),
+    ]
+    queue = asyncio.Queue(maxsize=10)
+    await _connection(
+        endpoint_url="wss://public-socket.india.delta.exchange",
+        snapshot=_catalogue(),
+        snapshot_id=UUID("10000000-0000-4000-8000-000000000001"),
+        symbols=("XBTUSD_CAT",),
+        fast_symbols=("XBTUSD_CAT",),
+        queue=queue,
+        stop=stop,
+        connect_factory=lambda *_args, **_kwargs: _ConnectionContext(socket),
+    )
+    assert [type(queue.get_nowait()) for _ in range(queue.qsize())] == [
+        L1Observation,
+        PublicTradeObservation,
+        MarkObservation,
+    ]
+    channels = json.loads(socket.sent[0])["payload"]["channels"]
+    assert {c["name"] for c in channels} == {"ticker", "ob_l1", "trades", "mark_price"}

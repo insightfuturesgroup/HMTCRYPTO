@@ -37,14 +37,20 @@ from hmt_crypto.exchange.delta.websocket_subscriptions import (
 )
 from hmt_crypto.fast_path import MARKET_CHANNEL, publish_json
 from hmt_crypto.logging import get_logger
-from hmt_crypto.market_data.contracts import TickerObservation
+from hmt_crypto.market_data.contracts import (
+    L1Observation,
+    MarkObservation,
+    PublicTradeObservation,
+    TickerObservation,
+)
 from hmt_crypto.persistence.db import Database
 from hmt_crypto.persistence.models import MarketQuote
+from hmt_crypto.worker.quote_projection import PublicQuote, QuoteProjection
 
 _MAX_FRAME_BYTES = 16 * 1024 * 1024
 _SYMBOLS_PER_CONNECTION = 100
 _QUEUE_LIMIT = 10_000
-_COALESCE_SECONDS = 0.25
+_COALESCE_SECONDS = 0.1
 # Redis carries sub-second UI updates. PostgreSQL is the durable recovery
 # checkpoint, not the browser transport, so avoid rewriting the full catalogue
 # every ten seconds while the fast path is healthy.
@@ -108,13 +114,14 @@ async def _persist_batch(
 async def _consume(
     database: Database,
     runtime: ControlRuntimeSettings,
-    queue: asyncio.Queue[TickerObservation],
+    queue: asyncio.Queue[PublicQuote],
     persistence_lock: asyncio.Lock,
     stop: asyncio.Event,
 ) -> None:
     logger = get_logger("worker.market.websocket")
     last_checkpoint = 0.0
     durable_latest: dict[int, TickerObservation] = {}
+    projection = QuoteProjection()
     while not stop.is_set():
         try:
             first = await asyncio.wait_for(queue.get(), timeout=1)
@@ -130,22 +137,10 @@ async def _consume(
                 pending.append(await asyncio.wait_for(queue.get(), timeout=remaining))
             except TimeoutError:
                 break
-        batch = _coalesce_latest(pending)
+        batch = _coalesce_latest([row for row in pending if isinstance(row, TickerObservation)])
         durable_latest.update({ticker.product_id: ticker for ticker in batch})
         try:
-            quotes = [
-                {
-                    "productId": ticker.product_id,
-                    "symbol": ticker.symbol,
-                    "markPrice": None if ticker.mark_price is None else str(ticker.mark_price),
-                    "spotPrice": None if ticker.spot_price is None else str(ticker.spot_price),
-                    "bestBid": None if ticker.best_bid is None else str(ticker.best_bid),
-                    "bestAsk": None if ticker.best_ask is None else str(ticker.best_ask),
-                    "observedAt": ticker.source.observed_at.isoformat(),
-                    "quoteFresh": True,
-                }
-                for ticker in batch
-            ]
+            quotes = projection.patches(pending)
             redis_available = True
             try:
                 await publish_json(MARKET_CHANNEL, {"quotes": quotes})
@@ -154,7 +149,7 @@ async def _consume(
                 logger.warning("public_market_fast_path_unavailable")
             monotonic = time.monotonic()
             checkpoint_interval = _DATABASE_CHECKPOINT_SECONDS if redis_available else 1.0
-            if monotonic - last_checkpoint >= checkpoint_interval:
+            if durable_latest and monotonic - last_checkpoint >= checkpoint_interval:
                 await _persist_batch(
                     database,
                     runtime,
@@ -165,7 +160,7 @@ async def _consume(
             logger.info(
                 "public_market_batch_published",
                 observation_count=len(pending),
-                product_count=len(batch),
+                product_count=len(quotes),
                 database_checkpoint=monotonic == last_checkpoint,
             )
         except asyncio.CancelledError:
@@ -180,13 +175,23 @@ async def _connection(
     snapshot: CatalogSnapshot,
     snapshot_id: UUID,
     symbols: tuple[str, ...],
-    queue: asyncio.Queue[TickerObservation],
+    queue: asyncio.Queue[PublicQuote],
     stop: asyncio.Event,
     connect_factory: _ConnectFactory,
+    fast_symbols: tuple[str, ...] = (),
 ) -> None:
     logger = get_logger("worker.market.websocket")
     subscription = WsSubscription.for_channel(WsChannel.TICKER, symbols=symbols)
-    expected = desired_subscriptions(revision=1, entries=(subscription,))
+    entries = [subscription]
+    if fast_symbols:
+        entries.extend(
+            [
+                WsSubscription.for_channel(WsChannel.OB_L1, symbols=fast_symbols),
+                WsSubscription.for_channel(WsChannel.TRADES, symbols=fast_symbols),
+                WsSubscription.for_channel(WsChannel.MARK_PRICE, symbols=fast_symbols),
+            ]
+        )
+    expected = desired_subscriptions(revision=1, entries=tuple(entries))
     parser = DeltaPublicFrameParser()
     backoff = 1
     rejected_frames = 0
@@ -252,7 +257,15 @@ async def _connection(
                         continue
                     sequence += len(outcomes)
                     for outcome in outcomes:
-                        if isinstance(outcome, TickerObservation):
+                        if isinstance(
+                            outcome,
+                            (
+                                TickerObservation,
+                                L1Observation,
+                                PublicTradeObservation,
+                                MarkObservation,
+                            ),
+                        ):
                             stage = "enqueue"
                             await asyncio.wait_for(queue.put(outcome), timeout=2)
                     if outcomes:
@@ -301,7 +314,13 @@ async def run_public_ticker_stream(
         symbols[index : index + _SYMBOLS_PER_CONNECTION]
         for index in range(0, len(symbols), _SYMBOLS_PER_CONNECTION)
     )
-    queue: asyncio.Queue[TickerObservation] = asyncio.Queue(maxsize=_QUEUE_LIMIT)
+    fast_symbols = {
+        product.symbol
+        for product in snapshot.products
+        if product.state.value == "live"
+        and product.contract_type.value in ("perpetual_futures", "futures")
+    }
+    queue: asyncio.Queue[PublicQuote] = asyncio.Queue(maxsize=_QUEUE_LIMIT)
     snapshot_id = uuid4()
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(_consume(database, runtime, queue, persistence_lock, stop))
@@ -312,6 +331,7 @@ async def run_public_ticker_stream(
                     snapshot=snapshot,
                     snapshot_id=snapshot_id,
                     symbols=chunk,
+                    fast_symbols=tuple(symbol for symbol in chunk if symbol in fast_symbols),
                     queue=queue,
                     stop=stop,
                     connect_factory=connect_factory,
