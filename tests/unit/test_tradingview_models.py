@@ -1,11 +1,13 @@
-"""Private TradingView storage contracts."""
+"""Private TradingView storage and wire contracts."""
 
 import pytest
+from fastapi import HTTPException
 
 from hmt_crypto.api.platform_api import (
     CreateAccountBody,
     TradingViewSignalBody,
     TradingViewStrategyStateBody,
+    _normalize_tradingview_body,
 )
 from hmt_crypto.persistence.platform_models import (
     TradingViewSignal,
@@ -61,6 +63,29 @@ def test_tradingview_signal_accepts_stable_url_key_and_symbol() -> None:
 
     assert signal.webhook_key == "k" * 32
     assert signal.symbol == "BTCUSD"
+
+
+def test_tradingview_accepts_strict_json_sent_as_text_plain() -> None:
+    signal = _normalize_tradingview_body(
+        '{"webhook_key":"' + "k" * 32 + '","signal_id":"tv-3","symbol":"BTCUSD",'
+        '"action":"sell","contracts":1,"timestamp":"2026-11-11T17:00:00Z"}'
+    )
+
+    assert signal.action == "sell"
+    assert signal.contracts == 1
+
+
+def test_tradingview_text_validation_never_returns_input() -> None:
+    marker = "fixture-webhook-value-that-must-not-escape"
+    with pytest.raises(HTTPException) as captured:
+        _normalize_tradingview_body(
+            '{"webhook_key":"' + marker + '","signal_id":"tv-4",'
+            '"action":"sell","contracts":"1","timestamp":"2026-11-11T17:00:00Z"}'
+        )
+
+    assert captured.value.status_code == 422
+    assert captured.value.detail == "invalid_webhook_payload"
+    assert marker not in str(captured.value)
 
 
 def test_account_creation_assigns_authenticated_admin_without_owner_input() -> None:

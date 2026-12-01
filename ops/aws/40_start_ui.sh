@@ -5,8 +5,6 @@ compose=(sudo docker compose -f docker-compose.ec2.yml)
 
 if [[ "${1:-}" == '--stop' ]]; then
   "${compose[@]}" stop caddy ui private-worker worker api redis
-  sudo rm -f /run/hmt-ca/supabase-prod-ca.crt
-  sudo rmdir /run/hmt-ca 2>/dev/null || true
   echo 'PASS: application services stopped; volumes and images retained'
   exit 0
 fi
@@ -40,11 +38,11 @@ done
 for image in hmt-crypto-ec2-api hmt-crypto-ec2-worker hmt-crypto-ec2-private-worker hmt-crypto-ec2-ui; do
   sudo docker image inspect "$image" >/dev/null 2>&1 || { echo "STOP: image missing: $image"; exit 1; }
 done
-sudo install -d -o root -g root -m 0755 /run/hmt-ca
-sudo install -o root -g root -m 0444 \
-  /etc/hmt/supabase-prod-ca.crt /run/hmt-ca/supabase-prod-ca.crt
-sudo test "$(sudo stat -c '%U:%G:%a' /run/hmt-ca/supabase-prod-ca.crt)" = 'root:root:444' \
-  || { echo 'STOP: ephemeral public CA permissions invalid'; exit 1; }
+sudo install -d -o root -g root -m 0755 /etc/hmt/container-ca
+sudo install -o root -g root -m 0444 -T \
+  /etc/hmt/supabase-prod-ca.crt /etc/hmt/container-ca/supabase-prod-ca.crt
+sudo test "$(sudo stat -c '%U:%G:%a' /etc/hmt/container-ca/supabase-prod-ca.crt)" = 'root:root:444' \
+  || { echo 'STOP: persistent public CA permissions invalid'; exit 1; }
 echo 'PASS: preflight, closed gates, DNS, disk, memory, env and images verified'
 
 "${compose[@]}" up -d --no-deps --no-build redis

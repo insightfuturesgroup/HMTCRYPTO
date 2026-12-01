@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from sqlalchemy import and_, desc, func, literal, or_, select
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.exc import IntegrityError
@@ -432,6 +432,41 @@ class TradingViewSignalBody(_Body):
     atr: str | None = Field(default=None, max_length=64)
     timestamp: int | str
     limit_price: str | None = Field(default=None, max_length=64)
+
+
+TradingViewWireBody = Annotated[TradingViewSignalBody | str, Body()]
+
+
+def _normalize_tradingview_body(body: TradingViewSignalBody | str) -> TradingViewSignalBody:
+    """Strictly parse TradingView JSON even when it is labelled text/plain."""
+    if isinstance(body, TradingViewSignalBody):
+        return body
+    if len(body) > 4096:
+        raise HTTPException(status_code=422, detail="invalid_webhook_payload")
+    try:
+        return TradingViewSignalBody.model_validate_json(body)
+    except ValidationError as error:
+        allowed = set(TradingViewSignalBody.model_fields)
+        fields: set[str] = set()
+        error_types: set[str] = set()
+        for item in error.errors(
+            include_url=False,
+            include_context=False,
+            include_input=False,
+        ):
+            location = item.get("loc", ())
+            candidate = location[-1] if location else None
+            if isinstance(candidate, str) and candidate in allowed:
+                fields.add(candidate)
+            else:
+                fields.add("unknown")
+            error_types.add(str(item.get("type", "unknown"))[:64])
+        _LOGGER.warning(
+            "tradingview_payload_validation_failed",
+            fields=sorted(fields),
+            error_types=sorted(error_types),
+        )
+        raise HTTPException(status_code=422, detail="invalid_webhook_payload") from None
 
 
 class CryptoContractSettingItem(_Body):
@@ -5824,7 +5859,8 @@ def install_platform_routes(
         return {"id": str(strategy_id), "revoked": len(active)}
 
     @app.post("/api/v1/webhooks/tradingview/{key}")
-    async def tradingview_webhook(key: str, body: TradingViewSignalBody) -> JSONResponse:
+    async def tradingview_webhook(key: str, body: TradingViewWireBody) -> JSONResponse:
+        body = _normalize_tradingview_body(body)
         require_trading_writes_allowed()
         if len(key) < 32 or len(key) > 128 or re.fullmatch(r"[A-Za-z0-9_-]+", key) is None:
             raise HTTPException(status_code=404, detail="webhook_not_found")
@@ -6141,8 +6177,9 @@ def install_platform_routes(
         return JSONResponse(status_code=response_status, content=response_content)
 
     @app.post("/api/v1/webhooks/tradingview")
-    async def stable_tradingview_webhook(body: TradingViewSignalBody) -> JSONResponse:
+    async def stable_tradingview_webhook(body: TradingViewWireBody) -> JSONResponse:
         """Accept the preferred stable TradingView URL with the key in JSON."""
+        body = _normalize_tradingview_body(body)
         if body.webhook_key is None:
             raise HTTPException(status_code=404, detail="webhook_not_found")
         return await tradingview_webhook(body.webhook_key, body)

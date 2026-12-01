@@ -49,8 +49,8 @@ for file in "$config"/{compose,api,worker,migration}.env "$config/supabase-prod-
   [[ -f "$file" ]] || { echo 'STOP: protected configuration missing'; exit 1; }
 done
 
-install -d -o root -g root -m 0755 /run/hmt-ca
-install -o root -g root -m 0444 "$config/supabase-prod-ca.crt" /run/hmt-ca/supabase-prod-ca.crt
+install -d -o root -g root -m 0755 /etc/hmt/container-ca
+install -o root -g root -m 0444 -T "$config/supabase-prod-ca.crt" /etc/hmt/container-ca/supabase-prod-ca.crt
 install -d -o root -g root -m 0700 "$DOCKER_CONFIG"
 
 registry=${api_image%%/*}
@@ -64,14 +64,12 @@ done
 image_head=$(docker run --rm --entrypoint alembic "$api_image" heads 2>/dev/null \
   | awk 'NR==1 {print $1}')
 [[ "$image_head" =~ ^[a-z0-9_]+$ ]] || { echo 'STOP: image migration head unavailable'; exit 1; }
-database_current=$(docker run --rm \
+docker run --rm \
   --network host \
   --env-file "$config/migration.env" \
-  -v /run/hmt-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
-  --entrypoint alembic "$api_image" current 2>/dev/null \
-  | awk 'NR==1 {print $1}')
-[[ "$database_current" == "$image_head" ]] \
-  || { echo 'STOP: database revision does not match image head; no migration run'; exit 1; }
+  -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
+  --entrypoint python "$api_image" \
+  -m hmt_crypto.persistence.release_revision --expected "$image_head"
 
 if [[ -f "$manifest" ]]; then
   cp --preserve=mode,ownership,timestamps "$manifest" "$previous_manifest"
