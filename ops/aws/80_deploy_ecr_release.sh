@@ -10,6 +10,21 @@ previous_sha=$(cat "$previous_sha_file" 2>/dev/null || true)
 completed=false
 export DOCKER_CONFIG=/run/hmt-docker-auth
 
+wait_for_public_health() {
+  local attempt code
+  # Caddy probes the recreated UI every 30s. Allow two probe intervals,
+  # but never admit redirects, HTTP failures or an unbounded wait.
+  for attempt in {1..30}; do
+    if code=$(curl -fsS --max-time 3 --output /dev/null --write-out '%{http_code}' \
+      https://crypto.helpmetrade.club/api/v1/health/live 2>/dev/null) \
+      && [[ "$code" == 200 ]]; then
+      return 0
+    fi
+    if (( attempt < 30 )); then sleep 2; fi
+  done
+  return 1
+}
+
 restore_checkout() {
   rm -rf "$DOCKER_CONFIG"
   if [[ "$completed" != true && "$previous_sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -135,7 +150,7 @@ done
 "${compose_ecr[@]}" exec -T api python -c \
   "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3).status == 200"
 "${compose_ecr[@]}" up -d --no-deps --no-build ui caddy
-curl -fsS --max-time 15 https://crypto.helpmetrade.club/api/v1/health/live >/dev/null
+wait_for_public_health
 
 trap - ERR
 rm -f "$previous_manifest" "$previous_sha_file"

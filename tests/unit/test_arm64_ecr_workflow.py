@@ -1,7 +1,11 @@
 """The post-verify image workflow is OIDC-only, digest-pinned and bounded."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/build-arm64-ecr.yml"
@@ -72,3 +76,57 @@ def test_compose_override_requires_immutable_image_values() -> None:
     for variable in ("HMT_API_IMAGE", "HMT_WORKER_IMAGE", "HMT_UI_IMAGE"):
         assert f"${{{variable}:?" in source
     assert source.count("${HMT_WORKER_IMAGE:") == 2
+
+
+@pytest.mark.parametrize(
+    ("sequence", "success", "expected_calls"),
+    [
+        (["200"], True, 1),
+        (["503", "503", "200"], True, 3),
+        (["transport", "200"], True, 2),
+        (["302"] * 30, False, 30),
+        (["503"] * 30, False, 30),
+    ],
+)
+def test_public_health_wait_is_bounded_and_requires_200(
+    tmp_path, sequence, success, expected_calls
+):
+    source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
+    body = source.split("wait_for_public_health() {", 1)[1].split("\n}\n", 1)[0]
+    function = "wait_for_public_health() {" + body + "\n}\n"
+    responses = tmp_path / "responses"
+    responses.write_text("\n".join(sequence) + "\n")
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    curl = tmp_path / "curl"
+    curl.write_text(
+        "#!/bin/sh\n"
+        'echo call >> "$HMT_TEST_CALLS"\n'
+        'code=$(head -n 1 "$HMT_TEST_RESPONSES")\n'
+        'tail -n +2 "$HMT_TEST_RESPONSES" > "$HMT_TEST_RESPONSES.next"\n'
+        'mv "$HMT_TEST_RESPONSES.next" "$HMT_TEST_RESPONSES"\n'
+        'case "$code" in transport) exit 7;; *) printf "%s" "$code";; esac\n'
+        '[ "$code" != 503 ]\n'
+    )
+    curl.chmod(0o700)
+    sleep = tmp_path / "sleep"
+    sleep.write_text("#!/bin/sh\nexit 0\n")
+    sleep.chmod(0o700)
+    result = subprocess.run(
+        ["bash", "-c", function + "wait_for_public_health"],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "HMT_TEST_CALLS": str(calls),
+            "HMT_TEST_RESPONSES": str(responses),
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert (result.returncode == 0) is success
+    assert len(calls.read_text().splitlines()) == expected_calls
+    assert result.stdout == result.stderr == ""
+    assert "--max-time 3" in function
+    assert "trap rollback ERR" in source
+    assert source.index("trap rollback ERR") < source.rindex("wait_for_public_health")
