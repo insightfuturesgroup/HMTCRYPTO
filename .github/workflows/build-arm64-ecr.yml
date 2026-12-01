@@ -11,6 +11,11 @@ on:
         description: Reviewed full commit SHA already green on verify
         required: true
         type: string
+      recovery_run_id:
+        description: Optional exact-SHA successful manual targeted recovery run
+        required: false
+        default: ""
+        type: string
 
 permissions:
   actions: read
@@ -51,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RECOVERY_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id || '' }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME }}
           ECR_API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
@@ -61,14 +67,19 @@ jobs:
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git merge-base --is-ancestor HEAD origin/main
-          run_id="$({
+          if [[ -n "$RECOVERY_RUN_ID" ]]; then
+            [[ "$RECOVERY_RUN_ID" =~ ^[0-9]+$ ]]
+            python tools/release_recovery.py --recovery-run "$RECOVERY_RUN_ID"
+          else
+            run_id="$({
             gh api \
               "repos/$GH_REPO/actions/workflows/verify.yml/runs?branch=main&event=push&status=success&per_page=100" \
               --jq ".workflow_runs[] | select(.head_sha == \"$RELEASE_SHA\" and .conclusion == \"success\") | .id"
           } | head -n 1)"
           test -n "$run_id"
-          test "$(gh api "repos/$GH_REPO/actions/runs/$run_id/jobs?per_page=100" \
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run_id/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name == "postgres-acceptance" and .conclusion == "success")] | length')" = 1
+          fi
           [[ "$AWS_REGION" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]]
           [[ "$AWS_ROLE_TO_ASSUME" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]]
           for repository in "$ECR_API_REPOSITORY" "$ECR_WORKER_REPOSITORY" "$ECR_UI_REPOSITORY"; do

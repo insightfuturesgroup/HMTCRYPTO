@@ -355,13 +355,13 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
     backend = DurablePaperKillActionBackend(database, scope)
     authority = backend.action_authority()
     authority_reference = weakref.ref(authority)
+    # This test checks cancellation and authority lifetime, not execution speed.
+    # Use worker defaults; the separate timeout/resume test keeps a 20 ms budget.
     first = KillWorkflowWorker(
         database,
         scope,
         owner_id=_OWNER,
         authority=authority,
-        claim_duration=timedelta(seconds=5),
-        action_timeout=timedelta(seconds=1),
     )
     try:
         pending = asyncio.create_task(first.run_once())
@@ -389,13 +389,77 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
             scope,
             owner_id=uuid4(),
             authority=replacement_authority,
-            claim_duration=timedelta(seconds=5),
-            action_timeout=timedelta(seconds=1),
         )
         assert (await resumed.run_once()).disposition == "ADVANCED"
         assert calls == 1
     finally:
         release.set()
+        await database.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_action_timeout_keeps_inflight_work_for_later_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, scope, command_id = await _database(tmp_path, flatten=False)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+    calls = 0
+    original = DurablePaperKillActionBackend.execute
+
+    async def blocked_execute(
+        self: DurablePaperKillActionBackend,
+        invocation: KillActionInvocation,
+    ) -> KillActionResult:
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        try:
+            return await original(self, invocation)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(DurablePaperKillActionBackend, "execute", blocked_execute)
+    authority = DurablePaperKillActionBackend(database, scope).action_authority()
+    first = KillWorkflowWorker(database, scope, owner_id=_OWNER, authority=authority)
+    pending = asyncio.create_task(first.run_once())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        await _expire_claim(database, command_id)
+        resumed = KillWorkflowWorker(
+            database,
+            scope,
+            owner_id=uuid4(),
+            authority=authority,
+            action_timeout=timedelta(milliseconds=20),
+        )
+        # The blocked action must time out, not execute a second time or advance.
+        with pytest.raises(KillWorkerError):
+            await resumed.run_once()
+        assert calls == 1
+        async with database.transaction() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(KillWorkflowEvent)
+                .where(KillWorkflowEvent.workflow_id == command_id)
+            )
+            assert count == 0
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=10)
+        await _expire_claim(database, command_id)
+        assert (await resumed.run_once()).disposition == "ADVANCED"
+        assert calls == 1
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
         await database.aclose()
 
 
