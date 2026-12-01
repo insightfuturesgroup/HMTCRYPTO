@@ -1,6 +1,6 @@
 # Scoped realtime display release — 2026-12-01
 
-Release candidate: `387095e3b4260ec4ab182ec2d1265917a6e86f8a`.
+Release candidate: `ec458c341408d5d9537c99460c3d0189799f61b5`.
 Scope: dedicated public trade/book/mark display, timestamp-aware merging and
 separate Last trade/Mark labels. See [implementation evidence](REALTIME_QUOTES.md).
 This is separate from PR6's exact-tree exception; its guard remains unchanged.
@@ -34,3 +34,26 @@ immutable digests and existing bounded rollout/rollback are unchanged.
 Verify all six services, API/HTTPS health, exact running SHA/digests and public
 quote cadence after deployment. Keep trading/dispatch gates closed. This release
 does not replace the missing failure-drill report or authorize trading activation.
+
+## Scheduled-main failure and focused repair
+
+Run 46617345653 on the prior deployment finished with 12,208 passed, two failed,
+zero errors and six skipped. It remains failed; it is not claimed as green evidence.
+The architecture manifest omitted `test_market_events.py` and
+`test_market_release.py`; both are now explicitly included, without changing its
+set-equality or size assertions.
+
+The PAPER SQLite recovery test released a blocked action and immediately started
+another writer to claim recovery. The CI traceback suppresses the underlying driver
+cause. An isolated baseline passed, but a controlled overlapping-write experiment
+reproduced the same recovery assertion failure and captured SQLite locking. The
+fixture now waits for the fake action's committed completion before resuming. Its
+bounded initial timeout, IDLE-before-expiry, single backend call and ADVANCED recovery
+assertions are unchanged. Cleanup drains the fake action before closing its database.
+This is test synchronization, not a production retry or timeout change, and is not
+proof of a production PostgreSQL defect or of live trading readiness.
+
+The focused architecture and full kill-worker module checks pass (20 tests). Both
+failed modules now run in the exact-SHA targeted release profile. The candidate was
+repinned to include these exact test fixes; no runtime file changed in this repair.
+Do not rerun the full suite for this scoped release or bypass the new focused checks.

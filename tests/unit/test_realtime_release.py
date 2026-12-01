@@ -8,7 +8,7 @@ from tools.realtime_release import APPROVED, DEPLOYED, DEPLOYED_RUN, RELEASE_FIL
 
 
 def test_realtime_release_has_separate_exact_application_and_green_predecessor():
-    assert APPROVED == "387095e3b4260ec4ab182ec2d1265917a6e86f8a"
+    assert APPROVED == "ec458c341408d5d9537c99460c3d0189799f61b5"
     assert PREVIOUS_APPROVED == "67e4af15d6e1feebfa60b6d737c866ce3afcb70d"
     assert DEPLOYED == "f3261122858d9656aa8c386d98dd3cc39e5d4197"
     assert DEPLOYED_RUN == 46614905772
@@ -42,6 +42,7 @@ def test_realtime_profile_keeps_targeted_regressions_safety_and_ui_evidence():
         "test_delta_public_ws_parsers.py",
         "test_websocket_subscriptions.py",
         "test_realtime_release.py",
+        "test_phase3_module_limits.py",
         "-m safety",
         "--network none",
         "generate_migration_baseline.py",

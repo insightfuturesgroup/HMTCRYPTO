@@ -19,7 +19,7 @@ on:
         default: false
 
       realtime_recovery:
-        description: Exact 387095e realtime display; targeted backend, safety and UI
+        description: Exact ec458c3 realtime display; targeted backend, safety and UI
         type: boolean
         default: false
 
@@ -358,6 +358,7 @@ jobs:
           docker run --rm --network none -v "$PWD/test-results:/test-results"
           hmt-recovery:${{ github.sha }} python -m pytest -q -rs
           tests/unit/test_realtime_release.py tests/unit/test_quote_projection.py
+          tests/architecture/test_phase3_module_limits.py
           tests/unit/test_websocket_subscriptions.py tests/contract/test_delta_public_ws_parsers.py
           --junitxml=/test-results/realtime-regressions.xml
       - name: Mandatory offline safety tests
