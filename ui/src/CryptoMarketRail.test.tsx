@@ -28,6 +28,7 @@ it("renders live last trade separately from mark and protects it from recovery s
   emit({ quotes: [{ productId: 1, lastPrice: "103.123456789012345678", lastTradeAt: new Date().toISOString() }] });
   expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
   expect(screen.getByText("Mark 100")).toBeInTheDocument();
+  expect(screen.queryByText(/\d+s ago/)).not.toBeInTheDocument();
   emit({ products: [product] });
   expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
   act(() => listeners.error(new MessageEvent("error")));
