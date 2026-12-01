@@ -13,7 +13,7 @@ from tools.release_recovery import (
     verify_baseline,
 )
 
-APPROVED = "ec458c341408d5d9537c99460c3d0189799f61b5"
+APPROVED = "3deacf90febe2fdf3416de5aa2392bbd53bd938f"
 DEPLOYED = "f3261122858d9656aa8c386d98dd3cc39e5d4197"
 DEPLOYED_RUN = 46614905772
 RELEASE_FILES = frozenset(

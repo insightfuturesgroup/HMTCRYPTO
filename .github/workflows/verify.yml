@@ -19,7 +19,7 @@ on:
         default: false
 
       realtime_recovery:
-        description: Exact ec458c3 realtime display; targeted backend, safety and UI
+        description: Exact 3deacf9 realtime display and bounded rollout; targeted backend, safety and UI
         type: boolean
         default: false
 
