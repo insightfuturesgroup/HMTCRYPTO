@@ -1,3 +1,4 @@
+import { quoteIsFresh, quoteAge } from "./quoteFreshness";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -916,6 +917,12 @@ function CryptoMarketRail({
   const [groups, setGroups] = useState<WatchlistGroupRow[]>([]);
   const [activeGroup, setActiveGroup] = useState("");
   const [search, setSearch] = useState("");
+  const [streamConnected, setStreamConnected] = useState(false);
+  const [quoteNow, setQuoteNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setQuoteNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const load = useCallback(() => {
     void Promise.all([
@@ -938,6 +945,7 @@ function CryptoMarketRail({
           products?: Product[];
           quotes?: Array<Partial<Product> & { productId: number }>;
         };
+        setStreamConnected(true);
         if (value.products) {
           setProducts(value.products);
         } else if (value.quotes) {
@@ -952,6 +960,8 @@ function CryptoMarketRail({
       }
     };
     stream.addEventListener("market", receive as EventListener);
+    stream.addEventListener("error", () => setStreamConnected(false));
+    stream.addEventListener("market-status", () => setStreamConnected(false));
     return () => stream.close();
   }, []);
   useEffect(() => {
@@ -1047,13 +1057,14 @@ function CryptoMarketRail({
           <X size={20} />
         </button>
       </div>
+      <p role="status">{streamConnected ? "Price stream connected" : "Price stream reconnecting; prices may be delayed"}</p>
       <div className="market-rail__indices">
         {featured.map((product) => (
           <div key={product.productId}>
             <small>{product.symbol}</small>
             <strong>{product.markPrice ?? "—"}</strong>
-            <span className={product.quoteFresh ? "is-fresh" : "is-stale"}>
-              {product.quoteFresh ? "Fresh" : "Stale"}
+            <span className={quoteIsFresh(product.observedAt, product.quoteFresh, streamConnected, quoteNow) ? "is-fresh" : "is-stale"}>
+              {quoteIsFresh(product.observedAt, product.quoteFresh, streamConnected, quoteNow) ? "Fresh" : "Stale"} · {quoteAge(product.observedAt, quoteNow)}
             </span>
           </div>
         ))}
@@ -1321,9 +1332,11 @@ function _MarketPage({ csrf }: { readonly csrf: string }) {
 function AccountsPage({
   user,
   csrf,
+  onAccountsChanged,
 }: {
   readonly user: SessionUser;
   readonly csrf: string;
+  readonly onAccountsChanged?: (accounts: Account[]) => void;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [profileName, setProfileName] = useState("");
@@ -1338,10 +1351,11 @@ function AccountsPage({
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const load = useCallback(() => {
-    void request<{ accounts: Account[] }>("/api/v1/accounts").then((v) =>
-      setAccounts(v.accounts),
-    );
-  }, []);
+    void request<{ accounts: Account[] }>("/api/v1/accounts").then((v) => {
+      setAccounts(v.accounts);
+      onAccountsChanged?.(v.accounts);
+    });
+  }, [onAccountsChanged]);
   useEffect(load, [load]);
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -2803,7 +2817,7 @@ function GttPage({
   );
 }
 
-function TradingViewPage({
+export function TradingViewPage({
   user,
   csrf,
   libraryOnly = false,
@@ -2833,12 +2847,18 @@ function TradingViewPage({
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editingConfigurationId, setEditingConfigurationId] = useState<string | null>(null);
+  const [showAccounts, setShowAccounts] = useState(false);
+  const [signalsLoading, setSignalsLoading] = useState(false);
+  const [signalsError, setSignalsError] = useState(false);
   const load = useCallback((selected: string) => {
     if (!selected) {
       setStrategies([]);
       setSignals([]);
       return;
     }
+    setSignalsLoading(true);
+    setSignalsError(false);
     void Promise.all([
       request<{ strategies: TradingViewStrategyRow[] }>(
         `/api/v1/strategies?account_id=${encodeURIComponent(selected)}`,
@@ -2851,9 +2871,10 @@ function TradingViewPage({
         setStrategies(strategyRows.strategies);
         setSignals(signalRows.signals);
       })
-      .catch(() =>
-        setNotice("TradingView configuration or logs could not be loaded."),
-      );
+      .catch(() => {
+        setSignalsError(true);
+        setNotice("TradingView configuration or logs could not be loaded. Refresh after signing in again.");
+      }).finally(() => setSignalsLoading(false));
   }, []);
   const loadConfigurations = useCallback(() => {
     void request<{ configurations: TradingViewConfigurationRow[] }>(
@@ -3057,6 +3078,16 @@ function TradingViewPage({
     setNotice(null);
     setShownOnceKey(null);
     try {
+      if (editingConfigurationId) {
+        await request(`/api/v1/tradingview/configurations/${editingConfigurationId}`, {
+          method: "PATCH", body: JSON.stringify({ name: name.trim(), account_ids: configurationAccountIds }),
+        }, csrf);
+        setEditingConfigurationId(null);
+        setShowCreate(false);
+        setNotice("Webhook name and account mappings updated. The existing key is unchanged.");
+        loadConfigurations();
+        return;
+      }
       const configuration = await request<{ id: string }>(
         "/api/v1/tradingview/configurations",
         { method: "POST", body: JSON.stringify({ name: name.trim(), account_ids: configurationAccountIds }) },
@@ -3073,6 +3104,7 @@ function TradingViewPage({
       setNotice("Webhook key created. Copy the key and JSON template now; the key is shown once.");
       loadConfigurations();
     } catch (error) {
+      loadConfigurations();
       const code = error instanceof RequestError ? error.code : "unknown_error";
       setNotice(code === "fresh_session_required"
         ? "Generating a webhook key requires a login within the last 15 minutes. Sign out, sign in, and try again."
@@ -3103,7 +3135,9 @@ function TradingViewPage({
       setNotice("Webhook key rotated. Replace the old key in TradingView now; this key is shown once.");
       loadConfigurations();
     } catch (error) {
-      setNotice(error instanceof RequestError ? error.code.replaceAll("_", " ") : "Webhook key rotation failed.");
+      setNotice(error instanceof RequestError && error.code === "fresh_session_required"
+        ? "Key rotation did not happen. Sign out and sign in again, then rotate within 15 minutes. Your existing key is unchanged."
+        : "Webhook key rotation failed. Your existing key has not been replaced by this page.");
     }
   }
   const selected = accounts.find((row) => row.id === accountId);
@@ -3118,13 +3152,14 @@ function TradingViewPage({
       timestamp: "{{timenow}}",
     });
     return <div className="tv-page">
-      <div className="tv-page__title"><div><h1>TradingView Integration</h1><p>One secure key can route dynamic Pine signals to every mapped Delta account.</p></div><button className="tv-primary-button" disabled={accounts.length === 0 || user.role === "viewer"} onClick={() => setShowCreate((value) => !value)} type="button"><Plus size={18} />{showCreate ? "Close" : "Create Webhook Key"}</button></div>
+      <div className="tv-page__title"><div><h1>TradingView Integration</h1><p>One secure key can route dynamic Pine signals to every mapped Delta account.</p></div><button className="tv-primary-button" disabled={accounts.length === 0 || user.role === "viewer"} onClick={() => { setEditingConfigurationId(null); setName(""); setShowCreate((value) => !value); }} type="button"><Plus size={18} />{showCreate ? "Close" : "Create Webhook Key"}</button></div>
       <section className="tv-guide"><div className="tv-guide__title"><Info size={20} /><strong>TradingView setup</strong></div><div className="tv-guide__body"><ol><li>Create a key and select one or more Delta accounts.</li><li>Map the exact emitted TradingView ticker under Settings → Crypto Contract Settings.</li><li>{tradingViewPineInstruction}</li><li>{tradingViewAlertInstruction}</li></ol><p>{tradingViewKeySafety}</p><div className="tv-endpoint"><strong>Webhook URL</strong><code>{window.location.origin}/api/v1/webhooks/tradingview</code><button onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/api/v1/webhooks/tradingview`)} type="button"><Copy size={17} /></button></div></div></section>
-      {showCreate ? <section className="tv-create"><h2>Create Webhook Key</h2><form className="grid gap-3" onSubmit={(event) => void saveDynamicWebhook(event)}><label>Name<input maxLength={128} onChange={(event) => setName(event.target.value)} placeholder="Production Key" required value={name} /></label><fieldset><legend>Delta accounts</legend><div className="hmt-order-accounts__grid">{accounts.map((account) => <label className={`hmt-order-account ${configurationAccountIds.includes(account.id) ? "is-selected" : ""}`} key={account.id}><input checked={configurationAccountIds.includes(account.id)} disabled={account.permission === "view"} onChange={(event) => setConfigurationAccountIds((current) => event.target.checked ? [...new Set([...current, account.id])] : current.filter((id) => id !== account.id))} type="checkbox" /><span><strong>{account.profileName}</strong><small>Delta India · {account.permission}</small></span></label>)}</div></fieldset><button className="tv-primary-button" disabled={busy || configurationAccountIds.length === 0} type="submit">{busy ? "Creating…" : "Create and generate key"}</button></form></section> : null}
+      <section className="tv-create"><button className="hmt-secondary-button" onClick={() => setShowAccounts((value) => !value)} type="button">{showAccounts ? "Hide account setup" : "Add or manage Delta accounts"}</button>{showAccounts ? <AccountsPage user={user} csrf={csrf} onAccountsChanged={setAccounts} /> : <p>Create an account, configure credentials and verify its connection here, then select it in a webhook.</p>}</section>
+      {showCreate ? <section className="tv-create"><h2>{editingConfigurationId ? "Edit Webhook Key" : "Create Webhook Key"}</h2><form className="grid gap-3" onSubmit={(event) => void saveDynamicWebhook(event)}><label>Name<input maxLength={128} onChange={(event) => setName(event.target.value)} placeholder="Production Key" required value={name} /></label><fieldset><legend>Delta accounts</legend><div className="hmt-order-accounts__grid">{accounts.map((account) => <label className={`hmt-order-account ${configurationAccountIds.includes(account.id) ? "is-selected" : ""}`} key={account.id}><input checked={configurationAccountIds.includes(account.id)} disabled={account.permission === "view"} onChange={(event) => setConfigurationAccountIds((current) => event.target.checked ? [...new Set([...current, account.id])] : current.filter((id) => id !== account.id))} type="checkbox" /><span><strong>{account.profileName}</strong><small>Delta India · {account.permission}</small></span></label>)}</div></fieldset><button className="tv-primary-button" disabled={busy || configurationAccountIds.length === 0} type="submit">{busy ? "Saving…" : editingConfigurationId ? "Update webhook" : "Create and generate key"}</button></form></section> : null}
       {notice ? <p className="tv-notice" role="status">{notice}</p> : null}
       {template ? <section className="tv-secret"><div><strong>Copy this JSON now</strong><code>{template}</code></div><button onClick={() => void navigator.clipboard.writeText(template)} type="button"><Copy size={17} />Copy JSON</button></section> : null}
-      <div className="tv-cards">{configurations.map((configuration) => <article className="tv-card" key={configuration.id}><div className="tv-card__header"><div><span className="tv-card__key"><KeyRound size={18} /></span><strong>{configuration.name}</strong><span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span><p>{configuration.accountIds.length} mapped account{configuration.accountIds.length === 1 ? "" : "s"}</p></div><div className="tv-card__actions"><button onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button><button onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button></div></div><div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong></div></article>)}</div>
-      <section className="tv-signal-log"><h2>TradingView signal log</h2><div className="overflow-x-auto"><table><thead><tr><th>Received</th><th>Signal</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead><tbody>{signals.slice(0, 50).map((signal) => <tr key={signal.id}><td>{signal.receivedAt}</td><td>{signal.externalSignalId}</td><td>{signal.side}</td><td>{signal.status}</td><td>{signal.rejectionCode ?? "—"}</td></tr>)}{signals.length === 0 ? <tr><td colSpan={5}>No signals received.</td></tr> : null}</tbody></table></div></section>
+      <div className="tv-cards">{configurations.map((configuration) => <article className="tv-card" key={configuration.id}><div className="tv-card__header"><div><span className="tv-card__key"><KeyRound size={18} /></span><strong>{configuration.name}</strong><span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span><p>{configuration.accountIds.length} mapped account{configuration.accountIds.length === 1 ? "" : "s"}</p></div><div className="tv-card__actions"><button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button><button onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button><button onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button></div></div><div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong></div></article>)}</div>
+      <section className="tv-signal-log"><h2>TradingView signal log</h2><label>Account for signal log<select value={accountId} onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }}>{accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}</select></label><button type="button" disabled={!accountId || signalsLoading} onClick={() => load(accountId)}>Refresh signals</button><p>Only recorded signals for the selected account appear here. A blocked or invalid webhook may be rejected before it is recorded. Check TradingView’s alert log for the delivery status. Historical backtest fills do not send new alerts.</p><div className="overflow-x-auto"><table><thead><tr><th>Received</th><th>Signal</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead><tbody>{signals.slice(0, 50).map((signal) => <tr key={signal.id}><td>{signal.receivedAt}</td><td>{signal.externalSignalId}</td><td>{signal.side}</td><td>{signal.status}</td><td>{signal.rejectionCode ?? "—"}</td></tr>)}{signalsLoading ? <tr><td colSpan={5}>Loading signals…</td></tr> : signalsError ? <tr><td colSpan={5}>Signal log unavailable. Refresh to retry.</td></tr> : signals.length === 0 ? <tr><td colSpan={5}>No recorded signals for this account.</td></tr> : null}</tbody></table></div></section>
     </div>;
   }
   return (

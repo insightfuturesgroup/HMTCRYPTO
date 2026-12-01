@@ -13,6 +13,11 @@ on:
         type: boolean
         default: false
 
+      market_recovery:
+        description: Owner-approved exact 67e4af1 application; targeted backend, safety and UI
+        type: boolean
+        default: false
+
 permissions:
   actions: read
   contents: read
@@ -36,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true }}' >> "$GITHUB_OUTPUT"
+          echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true || github.event_name == 'workflow_dispatch' && inputs.market_recovery == true }}' >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \
             { [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF_NAME" = main ]; }; then
             echo 'full=true' >> "$GITHUB_OUTPUT"
@@ -304,7 +309,13 @@ jobs:
       - name: Verify exact green baseline evidence and unchanged production tree
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tools/release_recovery.py --verify-evidence
+          MARKET_RECOVERY: ${{ inputs.market_recovery }}
+        run: |
+          if [ "$MARKET_RECOVERY" = true ]; then
+            PYTHONPATH=. python tools/market_release.py
+          else
+            python tools/release_recovery.py --verify-evidence
+          fi
       - run: python tools/check_public_identifiers.py
       - run: docker build --target test -t hmt-recovery:${{ github.sha }} .
       - name: Verify frozen migrations with their required dependencies
@@ -322,6 +333,16 @@ jobs:
             tests/unit/test_ops_start_ui.py tests/unit/test_arm64_ecr_workflow.py \
             tests/unit/test_ci_fast_feedback.py \
             --junitxml=/test-results/targeted-recovery.xml
+      - name: Exact approved market and admission regressions
+        if: inputs.market_recovery == true
+        run: >-
+          docker run --rm --network none -v "$PWD/test-results:/test-results"
+          hmt-recovery:${{ github.sha }} python -m pytest -q -rs
+          tests/unit/test_market_release.py tests/unit/test_market_events.py
+          tests/unit/test_fast_path_timeouts.py tests/unit/test_tradingview_only.py
+          tests/unit/test_public_ticker_stream.py tests/unit/test_tradingview_models.py
+          tests/unit/test_platform_api_json_uuid.py tests/unit/test_live_qualification.py
+          --junitxml=/test-results/market-regressions.xml
       - name: Mandatory offline safety tests
         run: >-
           docker run --rm --network none -v "$PWD/test-results:/test-results"
@@ -338,6 +359,37 @@ jobs:
         with:
           name: targeted-recovery
           path: test-results/*.xml
+          if-no-files-found: error
+
+  targeted-market-ui:
+    needs: event-policy
+    if: github.event_name == 'workflow_dispatch' && inputs.market_recovery == true
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify owner-approved application tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=. python tools/market_release.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - run: npm run typecheck && npm run lint
+        working-directory: ui
+      - run: npm test -- src/TradingViewPage.test.tsx src/tradingViewGuidance.test.ts src/quoteFreshness.test.ts --reporter=default --reporter=junit --outputFile=test-results/market-ui.xml
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-ui-evidence
+          path: ui/test-results/*.xml
           if-no-files-found: error
 
   deployment-shape:

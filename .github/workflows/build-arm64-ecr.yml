@@ -17,6 +17,12 @@ on:
         default: ""
         type: string
 
+      market_run_id:
+        description: Optional exact-SHA owner-approved market release verification run
+        required: false
+        default: ""
+        type: string
+
 permissions:
   actions: read
   contents: read
@@ -57,6 +63,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
           RECOVERY_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id || '' }}
+          MARKET_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.market_run_id || '' }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME }}
           ECR_API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
@@ -67,7 +74,11 @@ jobs:
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git merge-base --is-ancestor HEAD origin/main
-          if [[ -n "$RECOVERY_RUN_ID" ]]; then
+          if [[ -n "$MARKET_RUN_ID" ]]; then
+            test -z "$RECOVERY_RUN_ID"
+            [[ "$MARKET_RUN_ID" =~ ^[0-9]+$ ]]
+            PYTHONPATH=. python tools/market_release.py --release-run "$MARKET_RUN_ID"
+          elif [[ -n "$RECOVERY_RUN_ID" ]]; then
             [[ "$RECOVERY_RUN_ID" =~ ^[0-9]+$ ]]
             python tools/release_recovery.py --recovery-run "$RECOVERY_RUN_ID"
           else

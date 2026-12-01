@@ -13,14 +13,14 @@ ORDER_CHANNEL = "hmt:orders:wake"
 ACCOUNT_CHANNEL = "hmt:accounts:updates"
 
 
-def redis_client() -> Any:
+def redis_client(*, subscription: bool = False) -> Any:
     from redis.asyncio import Redis
 
     return Redis.from_url(
         os.getenv("HMT_REDIS_URL", "redis://redis:6379/0"),
         decode_responses=True,
         socket_connect_timeout=1,
-        socket_timeout=2,
+        socket_timeout=None if subscription else 2,
         health_check_interval=30,
     )
 
@@ -34,7 +34,7 @@ async def publish_json(channel: str, payload: dict[str, Any]) -> None:
 
 
 async def subscribe_json(channel: str) -> AsyncIterator[dict[str, Any]]:
-    client = redis_client()
+    client = redis_client(subscription=True)
     pubsub = client.pubsub()
     try:
         await pubsub.subscribe(channel)
@@ -51,7 +51,7 @@ async def subscribe_json(channel: str) -> AsyncIterator[dict[str, Any]]:
 
 async def wait_for_message(channel: str, wait_seconds: float) -> bool:
     """Wait for a best-effort wake-up without replacing durable DB polling."""
-    client = redis_client()
+    client = redis_client(subscription=True)
     pubsub = client.pubsub()
     try:
         await pubsub.subscribe(channel)

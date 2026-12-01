@@ -1,0 +1,233 @@
+//@version=5
+//@strategy_alert_message {{strategy.order.alert_message}}
+// =====================================================================
+// BTC Strategy G (baseline) + optional v2 improvements - EDUCATIONAL ONLY
+// Use on the DAILY chart of BINANCE:BTCUSDT.P (USDT perpetual).
+//
+// WITH DEFAULT SETTINGS THIS REPRODUCES THE ORIGINAL STRATEGY G RULES:
+//  Long : EMA10 > EMA30 and close > EMA100
+//  Short: EMA30 < EMA50 and close < EMA100
+//  1R = 2 x ATR(14) on the signal day. Initial stop = entry -/+ 1R.
+//  Stop moves to breakeven after a 1R gain, then trails at close -/+ 2 x ATR.
+//  Entries and signal exits only when the NEXT daily open is Mon-Fri (UTC).
+//  Stop orders stay live all weekend. One position at a time.
+//  After a stop-out, wait for the signal to turn off and on again.
+//  Size: 2x current equity (notional).
+//
+// V2 OPTIONS (all OFF by default, test ONE AT A TIME):
+//  - Risk-based position sizing with a leverage cap
+//  - Drawdown guard (cut size after a large fall from the equity peak)
+//  - ADX filter, EMA100 slope filter, weekly trend filter
+//  - Switch off the "signal ended" exit
+//  - Breakeven measured on close instead of intrabar
+//
+// WHAT THE TESTER CANNOT DO: it has no funding-rate history, so funding
+// costs are NOT included. Exchange outages, liquidation and Indian tax are
+// also not modelled. Compare the tester's trade list against the original
+// document, and expect differences.
+// =====================================================================
+strategy("BTC Strategy G v2", shorttitle="BTC-G2", overlay=true,
+     initial_capital=10000, pyramiding=0,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     commission_type=strategy.commission.percent, commission_value=0.05,
+     slippage=100, margin_long=0, margin_short=0,
+     calc_on_every_tick=false, process_orders_on_close=false)
+
+// ------------------------------ Inputs --------------------------------
+grpSig = "Signals (original G)"
+emaFastL = input.int(10, "Long fast EMA", minval=2, group=grpSig)
+emaSlowL = input.int(30, "Long slow EMA", minval=2, group=grpSig)
+emaFastS = input.int(30, "Short fast EMA", minval=2, group=grpSig)
+emaSlowS = input.int(50, "Short slow EMA", minval=2, group=grpSig)
+emaTrend = input.int(100, "Trend EMA", minval=2, group=grpSig)
+atrLen   = input.int(14, "ATR length (Wilder)", minval=1, group=grpSig)
+tradeLongs  = input.bool(true, "Allow longs", group=grpSig)
+tradeShorts = input.bool(true, "Allow shorts", group=grpSig)
+startDate   = input.time(timestamp("2021-08-01T00:00:00+0000"), "Start trading from", group=grpSig)
+
+grpHmt = "HelpMeTrade webhook"
+hmtWebhookKey = input.string("", "Webhook key", group=grpHmt, tooltip="Create this in HMT Crypto → Trading → TradingView")
+hmtSymbol = input.string("BINANCE:BTCUSDT.P", "TradingView routing symbol", group=grpHmt, tooltip="Must match the explicit mapping in Crypto Contract Settings")
+hmtContracts = input.int(1, "Contract multiplier", minval=1, group=grpHmt)
+// Keep the key in private indicator inputs, never in published source.
+// Escape user inputs before constructing a JSON string.
+hmtEscape(string value) =>
+    string escaped = str.replace_all(value, "\\", "\\\\")
+    escaped := str.replace_all(escaped, '"', '\\"')
+    escaped := str.replace_all(escaped, "\n", "\\n")
+    escaped := str.replace_all(escaped, "\r", "\\r")
+    escaped := str.replace_all(escaped, "\t", "\\t")
+    escaped
+
+hmtMessage(string action, string orderId, float atrValue) =>
+    string signalId = "BTC-G2-" + hmtSymbol + "-" + timeframe.period + "-" + orderId + "-" + str.tostring(time)
+    string atrJson = na(atrValue) ? "null" : '"' + str.tostring(atrValue) + '"'
+    string payload = '{"webhook_key":"' + hmtEscape(hmtWebhookKey) + '"'
+    payload := payload + ',"signal_id":"' + hmtEscape(signalId) + '"'
+    payload := payload + ',"symbol":"' + hmtEscape(hmtSymbol) + '"'
+    payload := payload + ',"action":"' + action + '"'
+    payload := payload + ',"contracts":' + str.tostring(hmtContracts)
+    payload := payload + ',"atr":' + atrJson
+    payload := payload + ',"timestamp":' + str.tostring(int(timenow / 1000)) + '}'
+    payload
+
+grpRisk = "Stops and exits (original G)"
+stopMult  = input.float(2.0, "Initial stop and 1R = ATR x", minval=0.5, step=0.5, group=grpRisk)
+trailMult = input.float(2.0, "Trailing stop = ATR x", minval=0.5, step=0.5, group=grpRisk)
+useBE     = input.bool(true, "Move stop to breakeven after gain", group=grpRisk)
+beR       = input.float(1.0, "Breakeven trigger (R)", minval=0.25, step=0.25, group=grpRisk)
+beOnClose = input.bool(false, "V2: measure breakeven on close instead of intrabar", group=grpRisk)
+exitOnSignalEnd = input.bool(true, "Exit when the trend signal ends", group=grpRisk,
+     tooltip="V2 test: switch off to rely only on the stop and trail.")
+weekdayOnly = input.bool(true, "Entries and signal exits only if next open is Mon-Fri (UTC)", group=grpRisk)
+
+grpSize = "Position sizing"
+sizingMode = input.string("Fixed leverage (original)", "Sizing mode", options=["Fixed leverage (original)", "Risk-based (v2)"], group=grpSize)
+fixedLev = input.float(2.0, "Original: notional / equity", minval=0.1, step=0.1, group=grpSize)
+riskPct  = input.float(3.0, "V2: risk per trade (% of equity)", minval=0.1, step=0.5, group=grpSize,
+     tooltip="Loss if the initial stop is hit. Original G risks about 12 to 18% per trade.")
+maxLev   = input.float(2.0, "Max leverage cap (notional / equity)", minval=0.1, step=0.1, group=grpSize)
+useDdGuard = input.bool(false, "V2: drawdown guard", group=grpSize)
+ddLimit  = input.float(25.0, "Guard starts after fall of (%)", minval=5.0, step=1.0, group=grpSize)
+ddCut    = input.float(0.5, "Size multiplier while guard is on", minval=0.1, maxval=1.0, step=0.1, group=grpSize)
+
+grpFilt = "V2 entry filters (all off = original)"
+useAdx    = input.bool(false, "ADX filter", group=grpFilt)
+adxMin    = input.float(20.0, "Minimum ADX(14)", minval=5.0, group=grpFilt)
+useSlope  = input.bool(false, "Trend EMA slope filter", group=grpFilt)
+slopeLen  = input.int(10, "Slope lookback (days)", minval=2, group=grpFilt)
+useWeekly = input.bool(false, "Weekly trend filter (weekly EMA20)", group=grpFilt)
+
+// ---------------------------- Indicators ------------------------------
+float emaFL = ta.ema(close, emaFastL)
+float emaSL = ta.ema(close, emaSlowL)
+float emaFS = ta.ema(close, emaFastS)
+float emaSS = ta.ema(close, emaSlowS)
+float emaT  = ta.ema(close, emaTrend)
+float atr   = ta.atr(atrLen)
+[diP, diM, adxVal] = ta.dmi(14, 14)
+
+float wClose = request.security(syminfo.tickerid, "W", close[1], lookahead=barmerge.lookahead_on)
+float wEma   = request.security(syminfo.tickerid, "W", ta.ema(close, 20)[1], lookahead=barmerge.lookahead_on)
+
+bool longSig  = emaFL > emaSL and close > emaT
+bool shortSig = emaFS < emaSS and close < emaT
+
+bool adxOk       = not useAdx or adxVal >= adxMin
+bool slopeLongOk  = not useSlope or emaT > emaT[slopeLen]
+bool slopeShortOk = not useSlope or emaT < emaT[slopeLen]
+bool wkLongOk    = not useWeekly or wClose > wEma
+bool wkShortOk   = not useWeekly or wClose < wEma
+bool longEntryOk  = longSig and adxOk and slopeLongOk and wkLongOk
+bool shortEntryOk = shortSig and adxOk and slopeShortOk and wkShortOk
+
+// ------------------------------- Timing -------------------------------
+bool inTest = time >= startDate
+int nextDow = dayofweek(time_close + 3600000, "UTC")
+bool execOk = not weekdayOnly or (nextDow != dayofweek.saturday and nextDow != dayofweek.sunday)
+
+// ------------------------------ State ---------------------------------
+var float peakEq    = strategy.initial_capital
+var int   lastSide  = 0
+var float entryFill = na
+var float curStop   = na
+var float curR      = na
+var float pendR     = na
+var bool  blockLong  = false
+var bool  blockShort = false
+
+peakEq := math.max(peakEq, strategy.equity)
+float ddNow = peakEq > 0 ? (peakEq - strategy.equity) / peakEq * 100 : 0.0
+float sizeMult = useDdGuard and ddNow > ddLimit ? ddCut : 1.0
+
+// Re-entry block: after a close, wait for the signal to turn off and on again
+bool justClosed = strategy.position_size == 0 and strategy.position_size[1] != 0
+if not longSig
+    blockLong := false
+if not shortSig
+    blockShort := false
+if justClosed and lastSide == 1 and longSig
+    blockLong := true
+if justClosed and lastSide == -1 and shortSig
+    blockShort := true
+
+// ------------------------------ Sizing --------------------------------
+float R = stopMult * atr
+float qtyRaw = sizingMode == "Fixed leverage (original)" ? fixedLev * strategy.equity / close : (riskPct / 100 * strategy.equity) / R
+float qtyCap = maxLev * strategy.equity / close
+float qty = math.floor(math.min(qtyRaw, qtyCap) * sizeMult * 1000) / 1000
+
+// ------------------------------ Entries -------------------------------
+bool flat = strategy.position_size == 0
+if inTest and execOk and flat and qty > 0 and not na(atr)
+    if longEntryOk and not blockLong and tradeLongs
+        pendR := R
+        strategy.entry("L", strategy.long, qty=qty, comment="Long", alert_message=hmtMessage("buy", "L", atr))
+        strategy.exit("XL", "L", stop=close - R, alert_message=hmtMessage("exit_long", "XL", atr))
+    else if shortEntryOk and not blockShort and tradeShorts
+        pendR := R
+        strategy.entry("S", strategy.short, qty=qty, comment="Short", alert_message=hmtMessage("sell", "S", atr))
+        strategy.exit("XS", "S", stop=close + R, alert_message=hmtMessage("exit_short", "XS", atr))
+
+// ----------------------------- Fill detection -------------------------
+bool justEntered = strategy.position_size != 0 and strategy.position_size[1] == 0
+if justEntered
+    lastSide  := strategy.position_size > 0 ? 1 : -1
+    entryFill := strategy.position_avg_price
+    curR      := pendR
+    curStop   := lastSide == 1 ? entryFill - curR : entryFill + curR
+
+// --------------------------- Trade management -------------------------
+if strategy.position_size > 0
+    if useBE
+        bool reachedL = beOnClose ? close >= entryFill + beR * curR : high >= entryFill + beR * curR
+        if reachedL
+            curStop := math.max(curStop, entryFill)
+    curStop := math.max(curStop, close - trailMult * atr)
+    strategy.exit("XL", "L", stop=curStop, alert_message=hmtMessage("exit_long", "XL", atr))
+    if exitOnSignalEnd and not longSig and execOk
+        strategy.close("L", comment="Signal ended", alert_message=hmtMessage("exit_long", "CL", atr))
+
+if strategy.position_size < 0
+    if useBE
+        bool reachedS = beOnClose ? close <= entryFill - beR * curR : low <= entryFill - beR * curR
+        if reachedS
+            curStop := math.min(curStop, entryFill)
+    curStop := math.min(curStop, close + trailMult * atr)
+    strategy.exit("XS", "S", stop=curStop, alert_message=hmtMessage("exit_short", "XS", atr))
+    if exitOnSignalEnd and not shortSig and execOk
+        strategy.close("S", comment="Signal ended", alert_message=hmtMessage("exit_short", "CS", atr))
+
+// ------------------------------- Plots --------------------------------
+plot(emaFL, "EMA fast (long)", color=color.new(color.aqua, 20))
+plot(emaSL, "EMA slow (long)", color=color.new(color.blue, 20))
+plot(emaSS, "EMA slow (short)", color=color.new(color.orange, 20))
+plot(emaT, "Trend EMA", color=color.new(color.white, 0), linewidth=2)
+plot(strategy.position_size != 0 ? curStop : na, "Stop", color=color.fuchsia, style=plot.style_linebr, linewidth=2)
+plotshape(longEntryOk and not longEntryOk[1], "Long signal on", shape.triangleup, location.belowbar, color.new(color.lime, 0), size=size.tiny)
+plotshape(shortEntryOk and not shortEntryOk[1], "Short signal on", shape.triangledown, location.abovebar, color.new(color.red, 0), size=size.tiny)
+
+// ------------------------------ Info panel ----------------------------
+var table info = table.new(position.top_right, 2, 6, border_width=1)
+if barstate.islast
+    color bg = color.new(color.gray, 20)
+    table.cell(info, 0, 0, "Timeframe", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 0, timeframe.isdaily ? "Daily OK" : "Use Daily!", text_color=color.white,
+         bgcolor=timeframe.isdaily ? color.new(color.green, 20) : color.new(color.red, 20))
+    table.cell(info, 0, 1, "Signal now", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 1, longSig ? "LONG" : shortSig ? "SHORT" : "FLAT", text_color=color.white, bgcolor=bg)
+    table.cell(info, 0, 2, "1R (price)", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 2, str.tostring(R, "#.##"), text_color=color.white, bgcolor=bg)
+    table.cell(info, 0, 3, "Drawdown now", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 3, str.tostring(ddNow, "#.#") + "%", text_color=color.white, bgcolor=bg)
+    table.cell(info, 0, 4, "Next open Mon-Fri", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 4, execOk ? "YES" : "NO (weekend)", text_color=color.white, bgcolor=bg)
+    table.cell(info, 0, 5, "Funding in tester", text_color=color.white, bgcolor=bg)
+    table.cell(info, 1, 5, "NOT included", text_color=color.white, bgcolor=color.new(color.orange, 20))
+
+// ------------------------------- Alerts -------------------------------
+// Create a strategy alert with Order fills only.
+// Message must be exactly: {{strategy.order.alert_message}}
+// Webhook URL: https://crypto.helpmetrade.club/api/v1/webhooks/tradingview
+// Recreate the alert after changing the key, symbol, inputs or script.
+// alertcondition() is not used: it does not provide alerts for strategies.
