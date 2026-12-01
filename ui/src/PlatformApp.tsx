@@ -1,5 +1,5 @@
 import { mergePriceFields, type PriceFields } from "./marketQuoteMerge";
-import { quoteIsFresh, quoteAge } from "./quoteFreshness";
+import { quoteIsFresh } from "./quoteFreshness";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -1074,7 +1074,7 @@ export function CryptoMarketRail({
             <strong>{product.lastPrice ?? "—"}</strong>
             <small>Mark {product.markPrice ?? "—"}</small>
             <span className={quoteIsFresh(product.lastTradeAt ?? null, true, streamConnected, quoteNow) ? "is-fresh" : "is-stale"}>
-              {quoteIsFresh(product.lastTradeAt ?? null, true, streamConnected, quoteNow) ? "Fresh" : "Stale"} · {product.lastTradeAt ? quoteAge(product.lastTradeAt, quoteNow) : "Waiting for trade"}
+              {quoteIsFresh(product.lastTradeAt ?? null, true, streamConnected, quoteNow) ? "Fresh" : "Stale"}
             </span>
           </div>
         ))}
@@ -1121,7 +1121,7 @@ export function CryptoMarketRail({
               {savedSymbols.has(product.symbol) ? "−" : "+"}
             </button>
             <dl>
-              <div><dt>Last trade</dt><dd>{product.lastPrice ?? "—"}</dd><small>{product.lastTradeAt ? quoteAge(product.lastTradeAt, quoteNow) : "Waiting for trade"}</small></div>
+              <div><dt>Last trade</dt><dd>{product.lastPrice ?? "—"}</dd></div>
               <div><dt>Bid</dt><dd>{product.bestBid ?? "—"}</dd></div>
               <div><dt>Mark</dt><dd>{product.markPrice ?? "—"}</dd></div>
               <div><dt>Ask</dt><dd>{product.bestAsk ?? "—"}</dd></div>
