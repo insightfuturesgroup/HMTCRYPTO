@@ -31,8 +31,8 @@ This exception authorizes deployment only, not qualification evidence fabricatio
 trading activation. Keep all trading gates closed throughout rollout. Before enabling
 mapped TradingView execution, verify `HMT_TRADINGVIEW_ONLY=true` in the new API runtime,
 review any queued manual intents/GTTs, obtain the reviewed failure-drill bundle, and run
-the existing qualification procedure. Current read-only checks pass the 60-minute stream
-and reconciliation continuity requirements, but no qualified record has been created.
+the existing qualification procedure. Read-only stream and reconciliation continuity must pass the
+current owner-approved duration, and no qualified record has been created.
 
 Report final merged SHA, test counts, image/build/deploy run, HTTP health, measured quote
 latency and gate states. Failed checks stop rollout. Never print secrets or raw server logs.

@@ -19,7 +19,7 @@
 - Risk-policy and product-allowlist updates preserve the current entry and exit gate values.
 - Protective exits are independent from entry qualification. A closed entry gate limits claims to reduce-only submissions; GTT remains governed by the protective-exit gate and fresh reconciliation/lease/quote evidence.
 - Qualification evidence is bound to account, Delta region/environment, and credential version. It is not invalidated solely by a source commit, image, or configuration hash change.
-- `QUALIFICATION_MIN_MINUTES` is the single qualification-duration control, defaults to `0`, accepts `0..1440`, and produces an immutable audit event when a non-default value is used.
+- `QUALIFICATION_MIN_MINUTES` is the single qualification-duration control, defaults to `15`, accepts `15..1440`, and produces an immutable audit event when a non-default value is used. The 15-minute minimum was approved by the product owner on 1 December 2026.
 - A write-enabled private worker automatically creates current binding evidence and opens eligible gates after credentials, lease, reconciliation, all private channels, risk policy, allowed-product quotes, and unresolved-operation checks pass. An emergency/kill-switch entry lock is never overridden.
 - `POST /api/v1/admin/accounts/{account_id}/force-open-gates` is Admin-only, CSRF-protected, fresh-auth protected, and audited. Failed prerequisites return a stable conflict code and the rejection audit is committed before the response is raised.
 - Automatic and forced activation do not retry or bypass `UNCERTAIN` submissions/actions.

@@ -9,13 +9,13 @@ from decimal import Decimal
 
 
 def _qualification_min_minutes() -> int:
-    raw = os.environ.get("QUALIFICATION_MIN_MINUTES", "60").strip()
+    raw = os.environ.get("QUALIFICATION_MIN_MINUTES", "15").strip()
     try:
         value = int(raw)
     except ValueError as error:
         raise RuntimeError("QUALIFICATION_MIN_MINUTES must be an integer") from error
-    if not 60 <= value <= 24 * 60:
-        raise RuntimeError("QUALIFICATION_MIN_MINUTES must be between 60 and 1440")
+    if not 15 <= value <= 24 * 60:
+        raise RuntimeError("QUALIFICATION_MIN_MINUTES must be between 15 and 1440")
     return value
 
 
