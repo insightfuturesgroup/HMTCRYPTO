@@ -18,6 +18,11 @@ on:
         type: boolean
         default: false
 
+      realtime_recovery:
+        description: Exact 387095e realtime display; targeted backend, safety and UI
+        type: boolean
+        default: false
+
 permissions:
   actions: read
   contents: read
@@ -41,7 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true || github.event_name == 'workflow_dispatch' && inputs.market_recovery == true }}' >> "$GITHUB_OUTPUT"
+          echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true || github.event_name == 'workflow_dispatch' && inputs.market_recovery == true || github.event_name == 'workflow_dispatch' && inputs.realtime_recovery == true }}' >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \
             { [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF_NAME" = main ]; }; then
             echo 'full=true' >> "$GITHUB_OUTPUT"
@@ -310,8 +315,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MARKET_RECOVERY: ${{ inputs.market_recovery }}
+          REALTIME_RECOVERY: ${{ inputs.realtime_recovery }}
         run: |
-          if [ "$MARKET_RECOVERY" = true ]; then
+          if [ "$REALTIME_RECOVERY" = true ]; then
+            test "$MARKET_RECOVERY" != true
+            PYTHONPATH=. python tools/realtime_release.py
+          elif [ "$MARKET_RECOVERY" = true ]; then
             PYTHONPATH=. python tools/market_release.py
           else
             python tools/release_recovery.py --verify-evidence
@@ -334,7 +343,7 @@ jobs:
             tests/unit/test_ci_fast_feedback.py \
             --junitxml=/test-results/targeted-recovery.xml
       - name: Exact approved market and admission regressions
-        if: inputs.market_recovery == true
+        if: inputs.market_recovery == true || inputs.realtime_recovery == true
         run: >-
           docker run --rm --network none -v "$PWD/test-results:/test-results"
           hmt-recovery:${{ github.sha }} python -m pytest -q -rs
@@ -343,6 +352,14 @@ jobs:
           tests/unit/test_public_ticker_stream.py tests/unit/test_tradingview_models.py
           tests/unit/test_platform_api_json_uuid.py tests/unit/test_live_qualification.py
           --junitxml=/test-results/market-regressions.xml
+      - name: Realtime display and wire-contract regressions
+        if: inputs.realtime_recovery == true
+        run: >-
+          docker run --rm --network none -v "$PWD/test-results:/test-results"
+          hmt-recovery:${{ github.sha }} python -m pytest -q -rs
+          tests/unit/test_realtime_release.py tests/unit/test_quote_projection.py
+          tests/unit/test_websocket_subscriptions.py tests/contract/test_delta_public_ws_parsers.py
+          --junitxml=/test-results/realtime-regressions.xml
       - name: Mandatory offline safety tests
         run: >-
           docker run --rm --network none -v "$PWD/test-results:/test-results"
@@ -363,7 +380,7 @@ jobs:
 
   targeted-market-ui:
     needs: event-policy
-    if: github.event_name == 'workflow_dispatch' && inputs.market_recovery == true
+    if: github.event_name == 'workflow_dispatch' && (inputs.market_recovery == true || inputs.realtime_recovery == true)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
@@ -373,7 +390,13 @@ jobs:
       - name: Verify owner-approved application tree
         env:
           GH_TOKEN: ${{ github.token }}
-        run: PYTHONPATH=. python tools/market_release.py
+          REALTIME_RECOVERY: ${{ inputs.realtime_recovery }}
+        run: |
+          if [ "$REALTIME_RECOVERY" = true ]; then
+            PYTHONPATH=. python tools/realtime_release.py
+          else
+            PYTHONPATH=. python tools/market_release.py
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '22.21.1'
@@ -382,6 +405,9 @@ jobs:
       - run: npm run typecheck && npm run lint
         working-directory: ui
       - run: npm test -- src/TradingViewPage.test.tsx src/tradingViewGuidance.test.ts src/quoteFreshness.test.ts --reporter=default --reporter=junit --outputFile=test-results/market-ui.xml
+        working-directory: ui
+      - run: npm test -- src/CryptoMarketRail.test.tsx src/marketQuoteMerge.test.ts --reporter=default --reporter=junit --outputFile=test-results/realtime-ui.xml
+        if: inputs.realtime_recovery == true
         working-directory: ui
       - run: npm run build
         working-directory: ui
