@@ -11,7 +11,7 @@ beforeEach(() => {
     close() {}
   });
   vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(
-    path.endsWith("/products") ? { products: [product] } : { groups: [] },
+    path.endsWith("/products") ? { products: [product] } : { groups: [{ id: "group-1", name: "Watchlist 1", position: 0, items: [{ id: "item-1", productId: 1, symbol: "BTCUSD", position: 0 }] }] },
   )));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -21,16 +21,27 @@ function emit(value: object) {
 }
 
 it("renders live last trade separately from mark and protects it from recovery snapshots", async () => {
-  render(<CryptoMarketRail csrf="fake-csrf" open onClose={() => {}} />);
-  await screen.findByText("BTCUSD");
+  const onTrade = vi.fn();
+  render(<CryptoMarketRail csrf="fake-csrf" onTrade={onTrade} open onClose={() => {}} />);
+  expect((await screen.findAllByText("BTCUSD")).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   expect(screen.getByText("Last trade")).toBeInTheDocument();
   expect(screen.getByText("Mark 100")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Expand BTCUSD" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Bid")).not.toBeInTheDocument();
+  act(() => screen.getByRole("button", { name: "Expand BTCUSD" }).click());
+  expect(screen.getByRole("button", { name: "Collapse BTCUSD" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Bid")).toBeInTheDocument();
+  screen.getByRole("button", { name: "Buy BTCUSD" }).click();
+  expect(onTrade).toHaveBeenCalledWith(expect.objectContaining({ productId: 1 }), "buy");
   emit({ quotes: [{ productId: 1, lastPrice: "103.123456789012345678", lastTradeAt: new Date().toISOString() }] });
-  expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Live");
+  expect(screen.getAllByText("103.123456789012345678")).toHaveLength(2);
   expect(screen.getByText("Mark 100")).toBeInTheDocument();
   expect(screen.queryByText(/\d+s ago/)).not.toBeInTheDocument();
   emit({ products: [product] });
-  expect(screen.getByText("103.123456789012345678")).toBeInTheDocument();
+  expect(screen.getAllByText("103.123456789012345678")).toHaveLength(2);
   act(() => listeners.error(new MessageEvent("error")));
+  expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   expect(screen.getByText(/Stale/)).toBeInTheDocument();
 });
