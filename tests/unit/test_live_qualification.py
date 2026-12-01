@@ -23,20 +23,20 @@ from hmt_crypto.qualification import _continuous
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_live_qualification_window_defaults_to_one_hour() -> None:
-    assert LIVE_QUALIFICATION_MIN_MINUTES == 60
-    assert LIVE_QUALIFICATION_WINDOW_HOURS == 1
-    assert LIVE_QUALIFICATION_WINDOW == timedelta(hours=1)
+def test_live_qualification_window_defaults_to_fifteen_minutes() -> None:
+    assert LIVE_QUALIFICATION_MIN_MINUTES == 15
+    assert LIVE_QUALIFICATION_WINDOW_HOURS == 0.25
+    assert LIVE_QUALIFICATION_WINDOW == timedelta(minutes=15)
 
 
-def test_qualification_duration_cannot_be_lowered_below_one_hour(
+def test_qualification_duration_cannot_be_lowered_below_fifteen_minutes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "59")
-    with pytest.raises(RuntimeError, match="between 60 and 1440"):
+    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "14")
+    with pytest.raises(RuntimeError, match="between 15 and 1440"):
         _qualification_min_minutes()
-    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "60")
-    assert _qualification_min_minutes() == 60
+    monkeypatch.setenv("QUALIFICATION_MIN_MINUTES", "15")
+    assert _qualification_min_minutes() == 15
 
 
 def test_reconciliation_evidence_cadence_fits_continuity_policy() -> None:
@@ -54,7 +54,7 @@ def test_live_qualification_window_rejects_reverse_time() -> None:
     )
 
 
-def test_live_qualification_window_requires_the_full_hour() -> None:
+def test_live_qualification_window_requires_the_full_fifteen_minutes() -> None:
     start = datetime(2026, 1, 1, tzinfo=UTC)
 
     assert not qualification_window_is_complete(
@@ -63,11 +63,11 @@ def test_live_qualification_window_requires_the_full_hour() -> None:
     )
     assert not qualification_window_is_complete(
         started_at=start,
-        completed_at=start + timedelta(hours=1) - timedelta(microseconds=1),
+        completed_at=start + timedelta(minutes=15) - timedelta(microseconds=1),
     )
     assert qualification_window_is_complete(
         started_at=start,
-        completed_at=start + timedelta(hours=1),
+        completed_at=start + timedelta(minutes=15),
     )
 
 

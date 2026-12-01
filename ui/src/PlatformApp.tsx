@@ -3642,7 +3642,7 @@ function RiskPage({
   const [qualification, setQualification] = useState<{
     qualified: boolean;
     reason: string;
-    windowHours: number;
+    windowMinutes: number;
   } | null>(null);
   useEffect(() => {
     void Promise.all([
@@ -3689,7 +3689,7 @@ function RiskPage({
       setQualification({
         qualified: result.qualified,
         reason: result.qualificationReason,
-        windowHours: result.qualificationWindowHours,
+        windowMinutes: Math.round(result.qualificationWindowHours * 60),
       });
       if (!result.configured || result.policy === null) return;
       setMaxOrder(result.policy.maxOrderLimitInr);
@@ -3745,7 +3745,7 @@ function RiskPage({
       setQualification({
         qualified: refreshed.qualified,
         reason: refreshed.qualificationReason,
-        windowHours: refreshed.qualificationWindowHours,
+        windowMinutes: Math.round(refreshed.qualificationWindowHours * 60),
       });
     } catch (error) {
       const code = error instanceof RequestError ? error.code : "request_failed";
@@ -3765,8 +3765,8 @@ function RiskPage({
         <div className={`m-4 rounded border px-4 py-3 ${qualification.qualified ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-amber-300 bg-amber-50 text-amber-950"}`} role="status">
           <strong>{qualification.qualified ? "Live qualification: ready" : "Live qualification: required"}</strong>
           <p className="mt-1">{qualification.qualified
-            ? `Current risk/product scope is qualified. Evidence window: ${qualification.windowHours} hour(s).`
-            : `Reason: ${qualification.reason}. A change to approved products or risk limits invalidates the prior approval. Complete the ${qualification.windowHours}-hour qualification in Administration → Health & Audit, then enable account gates and the global gate.`}</p>
+            ? `Current risk/product scope is qualified. Evidence window: ${qualification.windowMinutes} minute(s).`
+            : `Reason: ${qualification.reason}. A change to approved products or risk limits invalidates the prior approval. Complete the ${qualification.windowMinutes}-minute qualification in Administration → Health & Audit, then enable account gates and the global gate.`}</p>
         </div>
       ) : null}
       <form

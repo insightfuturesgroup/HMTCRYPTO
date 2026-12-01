@@ -164,8 +164,9 @@ alone are not an activation control.
 ## Evidence-derived Live qualification
 
 Phase 22 stores private-stream observations as append-only evidence. Do not qualify from a health
-snapshot or elapsed wall time. After at least one continuous hour, record the reviewed failure-drill
-bundle digest and run the qualification command from the reviewed API image:
+snapshot or elapsed wall time. After at least 15 continuous minutes, record the reviewed
+failure-drill bundle digest and run the qualification command from the reviewed API image. Fifteen
+minutes is the owner-approved minimum as of 1 December 2026:
 
 ```bash
 sudo docker compose -f docker-compose.ec2.yml run --rm --no-deps api \

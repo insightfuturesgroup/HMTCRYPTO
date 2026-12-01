@@ -74,9 +74,9 @@ These blockers prohibit go-live. A reachable locked UI is not acceptance evidenc
 - [ ] Partial fill, exchange-side/foreign order, foreign position, cancellation, modification, and
       credential-version changes reconcile deterministically.
 - [ ] Funding and fee totals are traceable to stored exchange evidence.
-- [ ] A sustained one-hour healthy read-only qualification window is recorded with no unexplained
-      readiness gap. One hour is the approved operator/risk-owner policy; elapsed time alone is not
-      acceptance.
+- [ ] A sustained 15-minute healthy read-only qualification window is recorded with no unexplained
+      readiness gap. Fifteen minutes is the owner-approved minimum policy as of 1 December 2026;
+      elapsed time alone is not acceptance.
 
 ## 5. Trading and risk controls
 
