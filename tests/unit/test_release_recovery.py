@@ -98,6 +98,8 @@ def test_manual_only_workflow_keeps_safety_and_no_full_suite_in_recovery_job():
     assert "github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true" in source
     job = source.split("\n  targeted-recovery:\n")[1].split("\n  deployment-shape:")[0]
     assert "--verify-evidence" in job
+    assert job.index("docker build --target test") < job.index("generate_migration_baseline.py")
+    assert "python tools/generate_migration_baseline.py" in job
     assert "test_kill_workflow_worker.py" in job
     assert "-m safety" in job
     assert "--network none" in job

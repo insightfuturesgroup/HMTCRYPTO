@@ -306,8 +306,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python tools/release_recovery.py --verify-evidence
       - run: python tools/check_public_identifiers.py
-      - run: python tools/generate_migration_baseline.py
       - run: docker build --target test -t hmt-recovery:${{ github.sha }} .
+      - name: Verify frozen migrations with their required dependencies
+        run: docker run --rm --network none hmt-recovery:${{ github.sha }} python tools/generate_migration_baseline.py
       - name: Lint and targeted regression checks without network access
         run: |
           set -euo pipefail
