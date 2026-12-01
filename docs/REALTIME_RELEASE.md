@@ -1,6 +1,6 @@
 # Scoped realtime display release — 2026-12-01
 
-Release candidate: `ec458c341408d5d9537c99460c3d0189799f61b5`.
+Release candidate: `3deacf90febe2fdf3416de5aa2392bbd53bd938f`.
 Scope: dedicated public trade/book/mark display, timestamp-aware merging and
 separate Last trade/Mark labels. See [implementation evidence](REALTIME_QUOTES.md).
 This is separate from PR6's exact-tree exception; its guard remains unchanged.
@@ -57,3 +57,20 @@ The focused architecture and full kill-worker module checks pass (20 tests). Bot
 failed modules now run in the exact-SHA targeted release profile. The candidate was
 repinned to include these exact test fixes; no runtime file changed in this repair.
 Do not rerun the full suite for this scoped release or bypass the new focused checks.
+
+## Bounded public-health rollout repair
+
+Build 46637007138 produced the reviewed immutable images, but both deployment
+attempts returned public HTTPS 503 and restored the previous healthy release.
+Caddy actively checks the UI upstream every 30 seconds; the old script performed
+one immediate public check after recreating that upstream. This is consistent with
+an active-health recovery window, not a successful deployment or a database error.
+
+The deployment script now requires exact HTTP 200 within 30 attempts. Each request
+has a three-second timeout; there are at most 29 two-second sleeps (148 seconds
+maximum, excluding process scheduling). Redirects, transport failures and persistent
+503s cannot pass. The existing rollback trap remains armed throughout the wait.
+Five fake-only scenarios cover immediate health, transient 503, transport recovery,
+redirect rejection and bounded persistent failure. No application source, image
+build dependencies, schema, credentials, gate defaults or AWS resource template
+changed in this repair. The exact candidate pins this script and its tests.

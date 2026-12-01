@@ -8,7 +8,7 @@ from tools.realtime_release import APPROVED, DEPLOYED, DEPLOYED_RUN, RELEASE_FIL
 
 
 def test_realtime_release_has_separate_exact_application_and_green_predecessor():
-    assert APPROVED == "ec458c341408d5d9537c99460c3d0189799f61b5"
+    assert APPROVED == "3deacf90febe2fdf3416de5aa2392bbd53bd938f"
     assert PREVIOUS_APPROVED == "67e4af15d6e1feebfa60b6d737c866ce3afcb70d"
     assert DEPLOYED == "f3261122858d9656aa8c386d98dd3cc39e5d4197"
     assert DEPLOYED_RUN == 46614905772
