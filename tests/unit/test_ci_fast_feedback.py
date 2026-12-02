@@ -66,6 +66,7 @@ def test_affected_test_fallback_is_pr_only_not_a_main_release_gate():
 
 def test_ecr_admission_requires_successful_exact_sha_main_hygiene_run():
     assert "actions: read" in ECR
-    assert "verify.yml/runs" in ECR
+    assert "actions/runs?branch=main&event=push&status=completed" in ECR
+    assert '.path == \\".github/workflows/verify.yml\\"' in ECR
     assert "postgres-acceptance" in ECR
     assert 'conclusion == "success"' in ECR
