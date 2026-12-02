@@ -72,17 +72,16 @@ deployment health checks, and rollback. Risk owner: **Product Owner**. Accepted:
 
 ## Pending workflow alignment
 
-**Current enforcement differs from this target policy.** `verify.yml` currently
+**Current enforcement partially differs from this target policy.** `verify.yml` now
+runs complete verification only on the nightly schedule and manual dispatch;
+ordinary pushes to `main` use the hygiene/targeted path. It still
 runs all five PostgreSQL acceptance modules and the UI job on every ordinary PR;
 its classifier does not emit `pg_relevant`; and a missing testmon cache or full
-classification selects the complete offline fallback. It also selects the complete
-suite after every push to `main` and runs complete verification on nightly schedule
-and manual dispatch. `build-arm64-ecr.yml` currently requires a successful exact-SHA
+classification selects the complete offline fallback. `build-arm64-ecr.yml` currently requires a successful exact-SHA
 `main` push verification with a green `postgres-acceptance` job before image
 publication. No control in this document is claimed to exist until the workflow
 implements it.
 
-A separate follow-up PR should remove complete mode from ordinary `main` pushes,
-retain nightly/manual complete runs, emit `pg_relevant`, run PostgreSQL only for
+A separate follow-up PR should emit `pg_relevant`, run PostgreSQL only for
 PG-relevant/carve-out changes, and align immutable image admission with the new
 tiered gate.
