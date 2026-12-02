@@ -7,6 +7,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID, uuid5
 
@@ -211,12 +212,24 @@ class PaperKillActionAuthority:
             and invocation.execution_mode == self._scope.mode
         )
 
-    @staticmethod
-    def _observe(task: asyncio.Task[KillActionResult]) -> None:
+    def _settle(self, operation_key: UUID, task: asyncio.Task[KillActionResult]) -> None:
+        """Retain a successful result even when its original waiter was cancelled."""
         try:
-            task.exception()
+            result = task.result()
         except (asyncio.CancelledError, Exception):
-            pass
+            return
+        if type(result) is not KillActionResult:
+            return
+        # Task callbacks and the short non-awaiting dictionary sections guarded
+        # by ``_lock`` run serially on this authority's event loop.  Settling in
+        # the callback closes the cancellation/completion handoff window without
+        # starting another coroutine or repeating the side effect.
+        if self._tasks.get(operation_key) is task:
+            self._tasks.pop(operation_key, None)
+            self._results[operation_key] = result
+            self._results.move_to_end(operation_key)
+            while len(self._results) > 4096:
+                self._results.popitem(last=False)
 
     async def execute(
         self,
@@ -240,8 +253,8 @@ class PaperKillActionAuthority:
             task = self._tasks.get(invocation.operation_key)
             if task is None:
                 task = asyncio.create_task(self._backend.execute(invocation))
-                task.add_done_callback(self._observe)
                 self._tasks[invocation.operation_key] = task
+                task.add_done_callback(partial(self._settle, invocation.operation_key))
         try:
             result = await asyncio.wait_for(
                 asyncio.shield(task),
