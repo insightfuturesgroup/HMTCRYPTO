@@ -242,14 +242,22 @@ class PaperKillActionAuthority:
                 task = asyncio.create_task(self._backend.execute(invocation))
                 task.add_done_callback(self._observe)
                 self._tasks[invocation.operation_key] = task
-        done, _ = await asyncio.wait({task}, timeout=budget.total_seconds())
-        if not done:
-            raise KillActionPending() from None
         try:
-            result = task.result()
+            result = await asyncio.wait_for(
+                asyncio.shield(task),
+                timeout=budget.total_seconds(),
+            )
             if type(result) is not KillActionResult:
                 raise KillWorkerError()
-        except (asyncio.CancelledError, Exception):
+        except TimeoutError:
+            raise KillActionPending() from None
+        except asyncio.CancelledError:
+            # The worker claim may be cancelled while the idempotently-keyed
+            # action is still committing.  Keep the sole authority-owned task
+            # alive so a replacement worker observes its result instead of
+            # executing the side effect again.
+            raise
+        except Exception:
             async with self._lock:
                 if self._tasks.get(invocation.operation_key) is task:
                     self._tasks.pop(invocation.operation_key, None)
