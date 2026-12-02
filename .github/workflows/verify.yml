@@ -8,6 +8,11 @@ on:
     - cron: "30 20 * * *"
   workflow_dispatch:
     inputs:
+      hygiene_release:
+        description: Exact-main-SHA hygiene release; targeted checks only, no complete suite
+        type: boolean
+        default: false
+
       targeted_recovery:
         description: Explicit reviewed recovery; unchanged application only, no full suite
         type: boolean
@@ -47,7 +52,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true || github.event_name == 'workflow_dispatch' && inputs.market_recovery == true || github.event_name == 'workflow_dispatch' && inputs.realtime_recovery == true }}' >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \
+          if { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "${{ inputs.hygiene_release }}" != true ]; } || \
             [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo 'full=true' >> "$GITHUB_OUTPUT"
           else
@@ -78,7 +83,7 @@ jobs:
         run: python tools/check_public_identifiers.py
       - name: Guard frozen schema manifest
         env:
-          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || format('{0}^', github.sha) }}
         run: python tools/check_schema_manifest_change.py "$DIFF_BASE"
       # Building may use package registries. Every verification command below
       # executes in a container with external networking disabled.
@@ -106,7 +111,7 @@ jobs:
       - id: selection
         name: Classify dependency selection safety
         env:
-          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || format('{0}^', github.sha) }}
         run: python tools/ci_affected_tests.py --base "$DIFF_BASE" >> "$GITHUB_OUTPUT"
       - id: testmon-cache
         uses: actions/cache/restore@v4

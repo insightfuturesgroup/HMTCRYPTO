@@ -29,10 +29,27 @@ def test_full_suite_and_dependency_cache_are_both_preserved():
 
 def test_complete_suite_is_nightly_or_manual_not_main_push():
     assert (
-        '[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \\\n'
+        'if { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] '
+        '&& [ "${{ inputs.hygiene_release }}" != true ]; } || \\\n'
         '            [ "$GITHUB_EVENT_NAME" = schedule ]'
     ) in VERIFY
     assert '[ "$GITHUB_REF_NAME" = main ]; }; then' not in VERIFY
+
+
+def test_manual_hygiene_release_is_targeted_and_exact_sha_deployable():
+    assert "hygiene_release:" in VERIFY
+    assert "format('{0}^', github.sha)" in VERIFY
+    assert "hygiene_run_id:" in ECR
+    assert 'test "$(jq -r .head_sha <<<"$run_json")" = "$RELEASE_SHA"' in ECR
+    for job in (
+        "event-policy",
+        "backend",
+        "affected-tests",
+        "postgres-acceptance",
+        "ui",
+        "deployment-shape",
+    ):
+        assert job in ECR
 
 
 def test_pr_selection_fails_closed_and_keeps_mandatory_safety():

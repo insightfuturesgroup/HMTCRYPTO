@@ -11,6 +11,11 @@ on:
         description: Reviewed full commit SHA already green on verify
         required: true
         type: string
+      hygiene_run_id:
+        description: Optional exact-SHA successful manual hygiene-release run
+        required: false
+        default: ""
+        type: string
       recovery_run_id:
         description: Optional exact-SHA successful manual targeted recovery run
         required: false
@@ -68,6 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          HYGIENE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.hygiene_run_id || '' }}
           RECOVERY_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id || '' }}
           MARKET_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.market_run_id || '' }}
           REALTIME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.realtime_run_id || '' }}
@@ -81,7 +87,22 @@ jobs:
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git merge-base --is-ancestor HEAD origin/main
-          if [[ -n "$REALTIME_RUN_ID" ]]; then
+          if [[ -n "$HYGIENE_RUN_ID" ]]; then
+            test -z "$RECOVERY_RUN_ID"
+            test -z "$MARKET_RUN_ID"
+            test -z "$REALTIME_RUN_ID"
+            [[ "$HYGIENE_RUN_ID" =~ ^[0-9]+$ ]]
+            run_json=$(gh api "repos/$GH_REPO/actions/runs/$HYGIENE_RUN_ID")
+            test "$(jq -r .head_sha <<<"$run_json")" = "$RELEASE_SHA"
+            test "$(jq -r .event <<<"$run_json")" = workflow_dispatch
+            test "$(jq -r .path <<<"$run_json")" = .github/workflows/verify.yml
+            test "$(jq -r .status <<<"$run_json")" = completed
+            test "$(jq -r .conclusion <<<"$run_json")" = success
+            jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$HYGIENE_RUN_ID/jobs?per_page=100")
+            for job in event-policy backend affected-tests postgres-acceptance ui deployment-shape; do
+              test "$(jq --arg job "$job" '[.jobs[] | select(.name == $job and .conclusion == "success")] | length' <<<"$jobs_json")" = 1
+            done
+          elif [[ -n "$REALTIME_RUN_ID" ]]; then
             test -z "$RECOVERY_RUN_ID"
             test -z "$MARKET_RUN_ID"
             [[ "$REALTIME_RUN_ID" =~ ^[0-9]+$ ]]

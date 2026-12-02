@@ -23,7 +23,9 @@ fail closed: an unknown, incomplete, or uncertain result is a carve-out.
 
 The complete offline and PostgreSQL suites are detectors, not routine release
 gates. They run nightly at **02:00 Asia/Kolkata (20:30 UTC)** and on manual
-dispatch. A normal rollout requires the most recent scheduled complete run to
+full dispatch. The `hygiene_release` manual dispatch runs the same targeted
+release checks as an ordinary main push and explicitly does not select the
+complete suite. A normal rollout requires the most recent scheduled complete run to
 be green within **7 days**. The window is owner-editable. A failed scheduled
 run blocks further non-hotfix rollouts until resolved or the owner records a
 dated exception with scope, reason, compensating controls, and expiry.
