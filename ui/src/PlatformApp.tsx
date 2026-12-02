@@ -356,6 +356,7 @@ interface CryptoContractSettingRow {
   productId: number;
   symbol: string;
   tradingviewSymbol: string;
+  tradingviewMappingMode: "automatic" | "override";
   atrMultiplier: string;
   atrPeriod: number;
   atrTimeframe: "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d";
@@ -3210,7 +3211,7 @@ export function TradingViewPage({
     });
     return <div className="tv-page">
       <div className="tv-page__title"><div><h1>TradingView Integration</h1><p>One secure key can route dynamic Pine signals to every mapped Delta account.</p></div><button className="tv-primary-button" disabled={accounts.length === 0 || user.role === "viewer"} onClick={() => { setEditingConfigurationId(null); setName(""); setShowCreate((value) => !value); }} type="button"><Plus size={18} />{showCreate ? "Close" : "Create Webhook Key"}</button></div>
-      <section className="tv-guide"><div className="tv-guide__title"><Info size={20} /><strong>TradingView setup</strong></div><div className="tv-guide__body"><ol><li>Create a key and select one or more Delta accounts.</li><li>Map the exact emitted TradingView ticker under Settings → Crypto Contract Settings.</li><li>{tradingViewPineInstruction}</li><li>{tradingViewAlertInstruction}</li></ol><p>{tradingViewKeySafety}</p><div className="tv-endpoint"><strong>Webhook URL</strong><code>{window.location.origin}/api/v1/webhooks/tradingview</code><button onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/api/v1/webhooks/tradingview`)} type="button"><Copy size={17} /></button></div></div></section>
+      <section className="tv-guide"><div className="tv-guide__title"><Info size={20} /><strong>TradingView setup</strong></div><div className="tv-guide__body"><ol><li>Create a key and select one or more Delta accounts.</li><li>Standard perpetual tickers route automatically. Add an explicit override under Settings → Crypto Contract Settings only for an exceptional ticker.</li><li>{tradingViewPineInstruction}</li><li>{tradingViewAlertInstruction}</li></ol><p>{tradingViewKeySafety}</p><div className="tv-endpoint"><strong>Webhook URL</strong><code>{window.location.origin}/api/v1/webhooks/tradingview</code><button onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/api/v1/webhooks/tradingview`)} type="button"><Copy size={17} /></button></div></div></section>
       <section className="tv-create"><button className="hmt-secondary-button" onClick={() => setShowAccounts((value) => !value)} type="button">{showAccounts ? "Hide account setup" : "Add or manage Delta accounts"}</button>{showAccounts ? <AccountsPage user={user} csrf={csrf} onAccountsChanged={setAccounts} /> : <p>Create an account, configure credentials and verify its connection here, then select it in a webhook.</p>}</section>
       {showCreate ? <section className="tv-create"><h2>{editingConfigurationId ? "Edit Webhook Key" : "Create Webhook Key"}</h2><form className="grid gap-3" onSubmit={(event) => void saveDynamicWebhook(event)}><label>Name<input maxLength={128} onChange={(event) => setName(event.target.value)} placeholder="Production Key" required value={name} /></label><fieldset><legend>Delta accounts</legend><div className="hmt-order-accounts__grid">{accounts.map((account) => <label className={`hmt-order-account ${configurationAccountIds.includes(account.id) ? "is-selected" : ""}`} key={account.id}><input checked={configurationAccountIds.includes(account.id)} disabled={account.permission === "view"} onChange={(event) => setConfigurationAccountIds((current) => event.target.checked ? [...new Set([...current, account.id])] : current.filter((id) => id !== account.id))} type="checkbox" /><span><strong>{account.profileName}</strong><small>Delta India · {account.permission}</small></span></label>)}</div></fieldset><button className="tv-primary-button" disabled={busy || configurationAccountIds.length === 0} type="submit">{busy ? "Saving…" : editingConfigurationId ? "Update webhook" : "Create and generate key"}</button></form></section> : null}
       {notice ? <p className="tv-notice" role="status">{notice}</p> : null}
@@ -4043,7 +4044,7 @@ function ContractSettingsPage({
       <div className="hmt-page-heading">
         <div>
           <h1>Crypto Symbol Trading Settings</h1>
-          <p>Configure ATR, protection, and order-size multipliers globally or per Delta account.</p>
+          <p>Configure ATR, protection, and order-size multipliers globally or per Delta account. Standard perpetual tickers route automatically; add an override only for an exceptional ticker.</p>
         </div>
         <div className="flex gap-2"><button className="hmt-secondary-button" onClick={exportCsv} type="button"><Download size={17} /> Export</button><button className="hmt-secondary-button" onClick={load} type="button"><RefreshCw size={17} /> Refresh</button><button className="hmt-primary-button" disabled={dirty.size === 0} onClick={() => void save()} type="button">Save</button></div>
       </div>
@@ -4074,13 +4075,13 @@ function ContractSettingsPage({
         {notice ? <p className="p-4" role="status">{notice}</p> : null}
         <div className="overflow-x-auto">
           <table className="contract-settings-table">
-            <thead><tr><th>Delta symbol</th><th>TradingView symbol</th><th>ATR multiplier</th><th>ATR period</th><th>ATR timeframe</th><th>SL multiplier</th><th>Target multiplier</th><th>Lot multiplier</th><th>Enabled</th></tr></thead>
+            <thead><tr><th>Delta symbol</th><th>TradingView override</th><th>ATR multiplier</th><th>ATR period</th><th>ATR timeframe</th><th>SL multiplier</th><th>Target multiplier</th><th>Lot multiplier</th><th>Enabled</th></tr></thead>
             <tbody>
               {loading ? <tr><td colSpan={9}>Loading contract settings…</td></tr> : null}
               {!loading && visibleRows.map((row) => (
                 <tr key={row.productId}>
                   <td><strong>{row.symbol}</strong><small className="block">{row.source}</small></td>
-                  <td><input aria-label={`TradingView symbol for ${row.symbol}`} value={row.tradingviewSymbol} onChange={(e)=>updateRow(row.productId,{tradingviewSymbol:e.target.value.toUpperCase()})}/></td>
+                  <td><input aria-label={`TradingView override for ${row.symbol}`} placeholder="Automatic" value={row.tradingviewSymbol} onChange={(e)=>updateRow(row.productId,{tradingviewSymbol:e.target.value.toUpperCase()})}/><small className="block">{row.tradingviewSymbol ? "Explicit override" : "Automatic perpetual routing"}</small></td>
                   <td><input value={row.atrMultiplier} onChange={(e)=>updateRow(row.productId,{atrMultiplier:e.target.value})}/></td>
                   <td><input min="1" type="number" value={row.atrPeriod} onChange={(e)=>updateRow(row.productId,{atrPeriod:Number(e.target.value)})}/></td>
                   <td><select value={row.atrTimeframe} onChange={(e)=>updateRow(row.productId,{atrTimeframe:e.target.value as CryptoContractSettingRow["atrTimeframe"]})}>{["1m","5m","15m","30m","1h","4h","1d"].map((v)=><option key={v}>{v}</option>)}</select></td>

@@ -31,8 +31,12 @@ The test image now includes `.dockerignore`, so its existing file-boundary test
 can execute instead of failing with FileNotFoundError. No operator env/CA files
 are copied. The backend workflow now explicitly runs the offline tooling and
 migration-safety pytest subset after Ruff and before mypy, using `--network none`.
-The full suite remains in the PG17 job so database safety tests receive their
-disposable service. These workflow changes are verification only, not deployment.
+Focused database safety tests receive a disposable PG17 service when the classifier
+marks a change `pg_relevant` or a carve-out applies. Complete offline and PostgreSQL
+suites are target-policy nightly/manual detectors rather than a gate on every ordinary
+release. Pending workflow alignment, the current workflow still runs PostgreSQL on
+every PR and complete verification after every push to `main`. These verification
+rules do not change deployment behavior by themselves.
 
 Package installation/image preparation can use registries; local verification
 uses Python 3.13.10 and denies external networking. Local targeted results and

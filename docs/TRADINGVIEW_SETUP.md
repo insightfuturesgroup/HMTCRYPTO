@@ -4,9 +4,9 @@ On Trading → TradingView Integration, expand **Add or manage Delta accounts** 
 
 Rotation requires a login within the last 15 minutes. If rejected for session freshness, the existing key remains in use. Sign out and sign in before retrying. Never share keys or credential screenshots.
 
-The example `examples/tradingview/BTC_Strategy_G_v2_HMT.pine` emits buy/sell/exit_long/exit_short actions. Enter the key in the private strategy input. Match the routing symbol to Crypto Contract Settings. The contract multiplier is independent of backtest quantity.
+The example `examples/tradingview/BTC_Strategy_G_v2_HMT.pine` emits buy/sell/exit_long/exit_short actions. Enter the key in the private strategy input. Standard `BASEUSDT.P`, `BASEUSDC.P`, and `BASEUSD.P` perpetual tickers route automatically to the unique live Delta linear USD perpetual. Explicit Crypto Contract Settings overrides remain available for exceptional tickers. Dated futures and ambiguous matches are rejected rather than guessed. The contract multiplier is independent of backtest quantity.
 
-Create an **Order fills only** alert with Message exactly `{{strategy.order.alert_message}}` and webhook URL `https://crypto.helpmetrade.club/api/v1/webhooks/tradingview`. Recreate alerts after script/input changes. Historical backtest trades do not trigger new live alerts. A daily strategy can go a long time without a new fill.
+Create one **Order fills only** alert per chart symbol with Message exactly `{{strategy.order.alert_message}}` and webhook URL `https://crypto.helpmetrade.club/api/v1/webhooks/tradingview`. The same Pine strategy and webhook key can be reused across those alerts. Recreate alerts after script/input changes. Historical backtest trades do not trigger new live alerts. A daily strategy can go a long time without a new fill.
 
 Pine `timenow` is milliseconds; the API accepts integer Unix **seconds** or ISO timestamps. The example uses `int(timenow / 1000)`. Request-model validation alone does not check timestamp units; the webhook route does, and requires freshness within 60 seconds. Compile the example in TradingView; local validation is not a Pine compiler.
 

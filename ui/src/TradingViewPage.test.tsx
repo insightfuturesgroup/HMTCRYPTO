@@ -51,6 +51,7 @@ it("explains expired rotation without claiming that a new key was created", asyn
 it("offers account creation and verification on the webhook page", async () => {
   const actor = userEvent.setup();
   render(<TradingViewPage user={user} csrf="fake-csrf" />);
+  expect(await screen.findByText(/Standard perpetual tickers route automatically/)).toBeInTheDocument();
   await actor.click(screen.getByRole("button", { name: "Add or manage Delta accounts" }));
   expect(await screen.findByRole("button", { name: "Add Live account" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByText("No recorded signals for this account.")).toBeInTheDocument());

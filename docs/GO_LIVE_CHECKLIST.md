@@ -1,5 +1,8 @@
 # Delta India Live activation checklist
 
+> **Owner decision — 2026-12-02 — Decision-maker: Product Owner**
+> The platform is stable. Repeated complete offline suite runs and complete PostgreSQL acceptance runs (45-55 min) are no longer required on every PR, every push to main, or before every rollout. Basic hygiene checks are the standard gate.
+
 This is an evidence gate, not an instruction to trade. Deployment keeps global and per-account
 entry gates disabled. A real acceptance order requires a separate, contemporaneous operator
 approval after every preceding mandatory item is complete.
@@ -14,7 +17,8 @@ approval after every preceding mandatory item is complete.
 - [ ] Patch 1c is complete: every account-related FK referencing a scoped parent includes
       region/environment/mode. Phase 35 implements the scoped constraints and
       `test_execution_metadata_tables_and_compiles_postgres` is now a normal passing test;
-      completion still requires a green CI PostgreSQL acceptance run for the reviewed commit.
+      because this is a migration/schema carve-out, completion still requires the complete
+      offline and PostgreSQL suites green before rollout.
 - [ ] Post-UI: replace host-built images with CI-built ARM64 images in private ECR,
       published through GitHub OIDC and deployed by immutable digest via the instance role.
 - [ ] Audit retention is operational: the reviewed bounded Supabase Cron job is active and its
@@ -22,6 +26,40 @@ approval after every preceding mandatory item is complete.
       have no new privilege.
 
 These blockers prohibit go-live. A reachable locked UI is not acceptance evidence.
+
+## Verification policy and prerequisites
+
+For ordinary non-carve-out changes, require the basic-hygiene checks in
+`CI_FAST_FEEDBACK.md`. PostgreSQL acceptance is required when the classifier reports
+`pg_relevant=true`; otherwise PostgreSQL evidence is satisfied by the latest scheduled
+complete run being green within **7 days**. The seven-day window and crypto carve-out
+list are owner-editable and pending owner review. Migrations, schema/frozen manifests,
+irreversible writes, crypto paths, and uncertain/fail-closed classification remain
+full-suite carve-outs.
+
+This policy **MUST** be reviewed before live dispatch is enabled, before production
+writes are allowed, or before the qualification gate is opened. Current justification:
+live dispatch is disabled, production writes are forbidden, and the qualification gate
+is closed.
+
+Residual risk accepted by the **Product Owner** on **2026-12-02**: a defect classified
+not-PG-relevant may reach rollout and be caught only by the next scheduled run.
+Compensating controls are nightly complete verification, fail-closed classification,
+focused safety checks, deployment health checks, and rollback.
+
+- [ ] **status: not yet confirmed** — branch protection requires the tiered checks.
+- [ ] **status: not yet confirmed** — up-to-date-before-merge or merge queue is enabled.
+- [ ] **status: not yet confirmed** — rollback is rehearsed; last rehearsal date:
+      **not recorded**.
+- [ ] **status: not yet confirmed** — failed scheduled runs produce a loud owner alert.
+
+**Pending workflow alignment:** current `verify.yml` still runs all five PostgreSQL
+acceptance modules and UI checks on every ordinary PR, does not emit `pg_relevant`,
+and may select the complete offline fallback when testmon data is unavailable. It also
+runs a complete suite after every push to `main`; image publication requires a
+successful exact-SHA main verification. The target is conditional PG acceptance, UI
+checks only for UI changes, and nightly/manual complete verification; no workflow
+control is changed or claimed by this checklist update.
 
 ## 1. Release identity and infrastructure
 
