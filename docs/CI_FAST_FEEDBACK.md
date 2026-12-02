@@ -5,7 +5,7 @@
 
 ## Target policy
 
-Every pull request and push must pass the basic-hygiene gate on the release commit:
+Every pull request must pass the basic-hygiene gate on its reviewed commit:
 
 - Ruff format and check;
 - mypy;
@@ -16,6 +16,11 @@ Every pull request and push must pass the basic-hygiene gate on the release comm
 - dependency-selected affected tests using testmon;
 - deployment-shape verification; and
 - UI checks when `ui/` changes.
+
+An ordinary push to `main` does not repeat the potentially complete offline
+affected-test fallback. It reruns backend hygiene, mandatory migration safety,
+UI, targeted PostgreSQL acceptance, and deployment-shape checks. The reviewed
+PR remains the affected-test evidence for the merged tree.
 
 PostgreSQL acceptance is required only when the classifier reports
 `pg_relevant=true` or the diff touches a carve-out below. The classifier must

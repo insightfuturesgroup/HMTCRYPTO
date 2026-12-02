@@ -102,7 +102,7 @@ jobs:
 
   affected-tests:
     needs: event-policy
-    if: needs.event-policy.outputs.run == 'true' && needs.event-policy.outputs.full != 'true' && needs.event-policy.outputs.recovery != 'true'
+    if: github.event_name == 'pull_request' && needs.event-policy.outputs.run == 'true' && needs.event-policy.outputs.full != 'true' && needs.event-policy.outputs.recovery != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

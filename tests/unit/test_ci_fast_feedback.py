@@ -44,7 +44,6 @@ def test_manual_hygiene_release_is_targeted_and_exact_sha_deployable():
     for job in (
         "event-policy",
         "backend",
-        "affected-tests",
         "postgres-acceptance",
         "ui",
         "deployment-shape",
@@ -57,6 +56,12 @@ def test_pr_selection_fails_closed_and_keeps_mandatory_safety():
     assert "cache-matched-key" in VERIFY
     assert "SELECTION_MODE\" == 'full'" in VERIFY
     assert "-m safety" in VERIFY
+
+
+def test_affected_test_fallback_is_pr_only_not_a_main_release_gate():
+    assert (
+        "if: github.event_name == 'pull_request' && needs.event-policy.outputs.run == 'true'"
+    ) in VERIFY
 
 
 def test_ecr_admission_requires_successful_exact_sha_main_hygiene_run():
