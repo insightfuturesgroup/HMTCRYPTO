@@ -147,12 +147,17 @@ async def test_fast_quotes_publish_without_changing_durable_ticker_authority(
     persist = AsyncMock()
     monkeypatch.setattr(stream, "publish_json", publish)
     monkeypatch.setattr(stream, "_persist_batch", persist)
-    await stream._consume(None, None, queue, asyncio.Lock(), stop)
+    persistence = stream.QuotePersistenceCoordinator()
+    await stream._consume(None, None, queue, persistence, stop)
     assert emitted[0][0] == stream.MARKET_CHANNEL
     quote = emitted[0][1]["quotes"][0]
     assert quote["lastPrice"] == "100.123456789012345678"
     assert quote["bestBid"] == "101"
     if with_ticker:
         assert persist.await_args.args[2] == [ticker]
+        assert persist.await_args.args[3] is persistence
+        assert persist.await_args.kwargs["checkpoint_interval"] == (
+            stream.DATABASE_CHECKPOINT_SECONDS
+        )
     else:
         persist.assert_not_awaited()

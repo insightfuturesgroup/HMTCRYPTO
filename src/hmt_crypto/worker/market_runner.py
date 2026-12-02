@@ -25,7 +25,11 @@ from hmt_crypto.logging import get_logger
 from hmt_crypto.persistence.db import Database
 from hmt_crypto.persistence.models import CatalogueProduct, CatalogueSnapshot, MarketQuote
 from hmt_crypto.risk_operations import warn_untradeable_products
-from hmt_crypto.worker.public_ticker_stream import run_public_ticker_stream
+from hmt_crypto.worker.public_ticker_stream import (
+    DATABASE_CHECKPOINT_SECONDS,
+    QuotePersistenceCoordinator,
+    run_public_ticker_stream,
+)
 
 
 def _safe_failure_code(error: Exception) -> str:
@@ -93,7 +97,7 @@ async def run_market_worker(
     )
     last_catalogue = datetime.min.replace(tzinfo=UTC)
     stream_task: asyncio.Task[None] | None = None
-    quote_persistence_lock = asyncio.Lock()
+    quote_persistence = QuotePersistenceCoordinator()
     warned_ceilings = False
     logger.info("market_worker_started", region="india", environment=runtime.delta_env.value)
     try:
@@ -162,7 +166,7 @@ async def run_market_worker(
                             snapshot,
                             database,
                             stop=stop,
-                            persistence_lock=quote_persistence_lock,
+                            persistence=quote_persistence,
                         )
                     )
                     logger.info(
@@ -186,7 +190,7 @@ async def run_market_worker(
                             snapshot,
                             database,
                             stop=stop,
-                            persistence_lock=quote_persistence_lock,
+                            persistence=quote_persistence,
                         )
                     )
                 allowed = {
@@ -202,54 +206,65 @@ async def run_market_worker(
                     warn_untradeable_products(snapshot.products, tickers, logger)
                     warned_ceilings = True
                 stage = "quote_persist"
-                async with quote_persistence_lock:
-                    async with database.transaction() as session:
-                        insert = (
-                            pg_insert
-                            if session.get_bind().dialect.name == "postgresql"
-                            else sqlite_insert
-                        )
-                        values = [
-                            {
-                                "id": uuid4(),
-                                "region": "india",
-                                "environment": runtime.delta_env.value,
-                                "product_id": ticker.product_id,
-                                "symbol": ticker.symbol,
-                                "mark_price": None
-                                if ticker.mark_price is None
-                                else str(ticker.mark_price),
-                                "spot_price": None
-                                if ticker.spot_price is None
-                                else str(ticker.spot_price),
-                                "best_bid": None
-                                if ticker.best_bid is None
-                                else str(ticker.best_bid),
-                                "best_ask": None
-                                if ticker.best_ask is None
-                                else str(ticker.best_ask),
-                                "observed_at": ticker.timestamp,
-                                "updated_at": observed,
-                            }
-                            for ticker in sorted(tickers, key=lambda item: item.product_id)
-                            if ticker.product_id in allowed
-                        ]
-                        if values:
-                            statement = insert(MarketQuote).values(values)
-                            statement = statement.on_conflict_do_update(
-                                index_elements=["region", "environment", "product_id"],
-                                set_={
-                                    "symbol": statement.excluded.symbol,
-                                    "mark_price": statement.excluded.mark_price,
-                                    "spot_price": statement.excluded.spot_price,
-                                    "best_bid": statement.excluded.best_bid,
-                                    "best_ask": statement.excluded.best_ask,
-                                    "observed_at": statement.excluded.observed_at,
-                                    "updated_at": statement.excluded.updated_at,
-                                },
+                checkpoint_written = False
+                async with quote_persistence.lock:
+                    checkpoint_time = asyncio.get_running_loop().time()
+                    if quote_persistence.is_due(
+                        now=checkpoint_time,
+                        interval=DATABASE_CHECKPOINT_SECONDS,
+                    ):
+                        async with database.transaction() as session:
+                            insert = (
+                                pg_insert
+                                if session.get_bind().dialect.name == "postgresql"
+                                else sqlite_insert
                             )
-                            await session.execute(statement)
-                logger.info("market_quotes_updated", quote_count=len(values))
+                            values = [
+                                {
+                                    "id": uuid4(),
+                                    "region": "india",
+                                    "environment": runtime.delta_env.value,
+                                    "product_id": ticker.product_id,
+                                    "symbol": ticker.symbol,
+                                    "mark_price": None
+                                    if ticker.mark_price is None
+                                    else str(ticker.mark_price),
+                                    "spot_price": None
+                                    if ticker.spot_price is None
+                                    else str(ticker.spot_price),
+                                    "best_bid": None
+                                    if ticker.best_bid is None
+                                    else str(ticker.best_bid),
+                                    "best_ask": None
+                                    if ticker.best_ask is None
+                                    else str(ticker.best_ask),
+                                    "observed_at": ticker.timestamp,
+                                    "updated_at": observed,
+                                }
+                                for ticker in sorted(tickers, key=lambda item: item.product_id)
+                                if ticker.product_id in allowed
+                            ]
+                            if values:
+                                statement = insert(MarketQuote).values(values)
+                                statement = statement.on_conflict_do_update(
+                                    index_elements=["region", "environment", "product_id"],
+                                    set_={
+                                        "symbol": statement.excluded.symbol,
+                                        "mark_price": statement.excluded.mark_price,
+                                        "spot_price": statement.excluded.spot_price,
+                                        "best_bid": statement.excluded.best_bid,
+                                        "best_ask": statement.excluded.best_ask,
+                                        "observed_at": statement.excluded.observed_at,
+                                        "updated_at": statement.excluded.updated_at,
+                                    },
+                                )
+                                await session.execute(statement)
+                        quote_persistence.mark_complete(now=checkpoint_time)
+                        checkpoint_written = True
+                if checkpoint_written:
+                    logger.info("market_quotes_updated", quote_count=len(values))
+                else:
+                    logger.info("market_quotes_checkpoint_skipped")
             except asyncio.CancelledError:
                 raise
             except Exception as error:
