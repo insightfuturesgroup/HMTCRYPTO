@@ -339,16 +339,21 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
     entered = asyncio.Event()
     release = asyncio.Event()
     calls = 0
+    cancellations = 0
     original = DurablePaperKillActionBackend.execute
 
     async def blocked_execute(
         self: DurablePaperKillActionBackend,
         invocation: KillActionInvocation,
     ) -> KillActionResult:
-        nonlocal calls
+        nonlocal calls, cancellations
         calls += 1
         entered.set()
-        await release.wait()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellations += 1
+            raise
         return await original(self, invocation)
 
     monkeypatch.setattr(DurablePaperKillActionBackend, "execute", blocked_execute)
@@ -392,6 +397,7 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
         )
         assert (await resumed.run_once()).disposition == "ADVANCED"
         assert calls == 1
+        assert cancellations == 0
     finally:
         release.set()
         await database.aclose()
