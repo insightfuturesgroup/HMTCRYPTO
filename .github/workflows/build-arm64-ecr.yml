@@ -117,8 +117,8 @@ jobs:
           else
             run_id="$({
             gh api \
-              "repos/$GH_REPO/actions/workflows/verify.yml/runs?branch=main&event=push&status=success&per_page=100" \
-              --jq ".workflow_runs[] | select(.head_sha == \"$RELEASE_SHA\" and .conclusion == \"success\") | .id"
+              "repos/$GH_REPO/actions/runs?branch=main&event=push&status=completed&per_page=100" \
+              --jq ".workflow_runs[] | select(.path == \".github/workflows/verify.yml\" and .head_sha == \"$RELEASE_SHA\" and .conclusion == \"success\") | .id"
           } | head -n 1)"
           test -n "$run_id"
             test "$(gh api "repos/$GH_REPO/actions/runs/$run_id/jobs?per_page=100" \
