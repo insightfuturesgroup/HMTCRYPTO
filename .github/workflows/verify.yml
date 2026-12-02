@@ -195,7 +195,10 @@ jobs:
 
   postgres-acceptance:
     needs: event-policy
-    if: needs.event-policy.outputs.run == 'true' && needs.event-policy.outputs.recovery != 'true'
+    if: >-
+      needs.event-policy.outputs.run == 'true' &&
+      needs.event-policy.outputs.recovery != 'true' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.hygiene_release == true)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

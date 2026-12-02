@@ -38,17 +38,16 @@ def test_complete_suite_is_nightly_or_manual_not_main_push():
 
 def test_manual_hygiene_release_is_targeted_and_exact_sha_deployable():
     assert "hygiene_release:" in VERIFY
+    postgres_job = VERIFY.split("  postgres-acceptance:", 1)[1].split("  deployment-shape:", 1)[0]
+    assert (
+        "!(github.event_name == 'workflow_dispatch' && inputs.hygiene_release == true)"
+    ) in postgres_job
     assert "format('{0}^', github.sha)" in VERIFY
     assert "hygiene_run_id:" in ECR
     assert 'test "$(jq -r .head_sha <<<"$run_json")" = "$RELEASE_SHA"' in ECR
-    for job in (
-        "event-policy",
-        "backend",
-        "postgres-acceptance",
-        "ui",
-        "deployment-shape",
-    ):
+    for job in ("event-policy", "backend", "ui", "deployment-shape"):
         assert job in ECR
+    assert 'select(.name == "postgres-acceptance" and .conclusion == "skipped")' in ECR
 
 
 def test_pr_selection_fails_closed_and_keeps_mandatory_safety():
