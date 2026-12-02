@@ -27,7 +27,7 @@ unset elastic_ip resolved
 disk=$(df -P / | awk 'NR==2 {gsub(/%/,"",$5); print $5}')
 (( disk <= 70 )) || { echo 'STOP: disk use above 70 percent'; exit 1; }
 memory=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
-(( memory >= 3500000 )) || { echo 'STOP: less than 3.5 GiB memory'; exit 1; }
+(( memory >= 1750000 )) || { echo 'STOP: less than 1.7 GiB memory'; exit 1; }
 if ss -ltnH | awk '{print $4}' | grep -Eq '(:80|:443)$'; then
   echo 'STOP: host TCP 80 or 443 is already occupied'
   exit 1

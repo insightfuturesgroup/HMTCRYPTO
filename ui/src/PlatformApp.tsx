@@ -415,6 +415,14 @@ interface GeneralSettings {
   editable: boolean;
 }
 
+interface Ec2Control {
+  enabled: boolean;
+  startTime: string;
+  stopTime: string;
+  timezone: "Asia/Kolkata";
+  instanceState: string;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -4417,12 +4425,25 @@ function SettingsPage({
   const [timezone, setTimezone] =
     useState<GeneralSettings["displayTimezone"]>("UTC");
   const [notice, setNotice] = useState<string | null>(null);
+  const [ec2, setEc2] = useState<Ec2Control | null>(null);
+  const [scheduleEnabled, setScheduleEnabled] = useState(true);
+  const [startTime, setStartTime] = useState("09:00");
+  const [stopTime, setStopTime] = useState("20:00");
+  const [stopConfirmation, setStopConfirmation] = useState("");
   const load = useCallback(() => {
     void request<GeneralSettings>("/api/v1/settings").then((settings) => {
       setValue(settings);
       setEmail(settings.operationsContactEmail);
       setTimezone(settings.displayTimezone);
     });
+    void request<Ec2Control>("/api/v1/infrastructure/ec2")
+      .then((control) => {
+        setEc2(control);
+        setScheduleEnabled(control.enabled);
+        setStartTime(control.startTime);
+        setStopTime(control.stopTime);
+      })
+      .catch(() => setNotice("EC2 controls are currently unavailable."));
   }, []);
   useEffect(load, [load]);
   async function save(event: FormEvent) {
@@ -4444,6 +4465,43 @@ function SettingsPage({
       load();
     } catch {
       setNotice("Settings were rejected.");
+    }
+  }
+  async function saveSchedule() {
+    setNotice(null);
+    try {
+      await request(
+        "/api/v1/infrastructure/ec2/schedule",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            enabled: scheduleEnabled,
+            start_time: startTime,
+            stop_time: stopTime,
+          }),
+        },
+        csrf,
+      );
+      setNotice("Daily EC2 schedule saved.");
+      load();
+    } catch {
+      setNotice("EC2 schedule was rejected.");
+    }
+  }
+  async function stopInstance() {
+    setNotice(null);
+    try {
+      await request(
+        "/api/v1/infrastructure/ec2/stop",
+        {
+          method: "POST",
+          body: JSON.stringify({ confirmation: stopConfirmation }),
+        },
+        csrf,
+      );
+      setNotice("Safe EC2 shutdown accepted. This portal will shortly become unavailable.");
+    } catch {
+      setNotice("EC2 shutdown was rejected; close gates and resolve exposure first.");
     }
   }
   return (
@@ -4515,6 +4573,70 @@ function SettingsPage({
           </p>
         ) : null}
       </form>
+      <section className="grid gap-3 border-t p-4 md:grid-cols-2">
+        <div className="md:col-span-2">
+          <h3 className="font-semibold">Server schedule</h3>
+          <p className="text-sm text-slate-600">
+            Daily Asia/Kolkata schedule. When stopped, the portal returns at the next start
+            time or after an AWS-console start.
+          </p>
+          <p className="text-sm">Current instance state: {ec2?.instanceState ?? "unavailable"}</p>
+        </div>
+        <label>
+          Daily start time
+          <input
+            className="block w-full rounded border px-3 py-2"
+            disabled={user.role !== "admin"}
+            onChange={(event) => setStartTime(event.target.value)}
+            type="time"
+            value={startTime}
+          />
+        </label>
+        <label>
+          Daily stop time
+          <input
+            className="block w-full rounded border px-3 py-2"
+            disabled={user.role !== "admin"}
+            onChange={(event) => setStopTime(event.target.value)}
+            type="time"
+            value={stopTime}
+          />
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            checked={scheduleEnabled}
+            disabled={user.role !== "admin"}
+            onChange={(event) => setScheduleEnabled(event.target.checked)}
+            type="checkbox"
+          />
+          Enable daily automatic start and stop
+        </label>
+        <button
+          className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+          disabled={user.role !== "admin" || startTime >= stopTime}
+          onClick={() => void saveSchedule()}
+          type="button"
+        >
+          Save server schedule
+        </button>
+        <label>
+          Type STOP INSTANCE to stop now
+          <input
+            className="block w-full rounded border px-3 py-2"
+            disabled={user.role !== "admin"}
+            onChange={(event) => setStopConfirmation(event.target.value)}
+            value={stopConfirmation}
+          />
+        </label>
+        <button
+          className="rounded bg-red-700 px-4 py-2 text-white disabled:opacity-50"
+          disabled={user.role !== "admin" || stopConfirmation !== "STOP INSTANCE"}
+          onClick={() => void stopInstance()}
+          type="button"
+        >
+          Stop server now
+        </button>
+      </section>
     </Panel>
   );
 }

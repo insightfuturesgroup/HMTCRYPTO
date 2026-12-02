@@ -51,9 +51,8 @@ def _template_contract(source: str) -> bool:
         "ssm:SendCommand",
         "ecr:GetAuthorizationToken",
         "ec2:StartInstances",
-        "ec2:StopInstances",
-        "cron(0 9 ? * MON-FRI *)",
-        "cron(0 20 ? * MON-FRI *)",
+        "cron(0 9 * * ? *)",
+        "cron(0 20 * * ? *)",
         "ScheduleExpressionTimezone: !Ref ScheduleTimezone",
         "MaximumRetryAttempts: 2",
     )
@@ -114,7 +113,10 @@ def _instance_role(instance_id: str, ec2: Any, iam: Any) -> str:
     if len(instances) != 1:
         raise OperatorFailure("instance lookup")
     instance = instances[0]
-    if instance.get("InstanceType") != "t4g.medium" or instance.get("Architecture") != "arm64":
+    if (
+        instance.get("InstanceType") not in {"t4g.small", "t4g.medium"}
+        or instance.get("Architecture") != "arm64"
+    ):
         raise OperatorFailure("instance shape")
     profile_arn = instance.get("IamInstanceProfile", {}).get("Arn", "")
     profile_name = profile_arn.rsplit("/", 1)[-1]
@@ -355,8 +357,8 @@ def _verify_ecr(ecr: Any) -> bool:
 
 def _verify_schedules(scheduler: Any, expected_state: str) -> bool:
     expected = {
-        SCHEDULES[0]: ("cron(0 9 ? * MON-FRI *)", "ec2:startInstances"),
-        SCHEDULES[1]: ("cron(0 20 ? * MON-FRI *)", "ec2:stopInstances"),
+        SCHEDULES[0]: ("cron(0 9 * * ? *)", "ec2:startInstances"),
+        SCHEDULES[1]: ("cron(0 20 * * ? *)", "ssm:sendCommand"),
     }
     for name, (expression, target_suffix) in expected.items():
         value = scheduler.get_schedule(Name=name)
@@ -491,8 +493,8 @@ def main() -> int:
         organization_id, repository_id = _github_identity_ids()
         existing = _stack(cf)
         _ensure_no_unmanaged_repository_conflict(ecr, existing)
-        print("PASS: t4g.medium arm64 instance and single instance role verified")
-        print("PASS: reviewed ECR, OIDC and weekday scheduler template contract")
+        print("PASS: reviewed t4g.small/medium arm64 instance and single instance role verified")
+        print("PASS: reviewed ECR, OIDC and daily scheduler template contract")
         if args.dry_run:
             print("DRY RUN: read only; would create or reconcile the reviewed AWS stack")
             return 0
@@ -514,7 +516,7 @@ def main() -> int:
             _configure_github(outputs, instance_id)
             print("PASS: private immutable ECR repositories and lifecycle policy exact")
             print("PASS: least-privilege GitHub OIDC and EC2 pull access installed")
-            print("PASS: weekday 09:00/20:00 Asia/Kolkata schedules and failure alert installed")
+            print("PASS: daily 09:00/20:00 Asia/Kolkata schedules and failure alert installed")
             print("PASS: GitHub build and automatic-deploy environments installed")
             print("ACTION: confirm the scheduler alert email subscription")
             return 0
@@ -543,7 +545,7 @@ def main() -> int:
             raise OperatorFailure("GitHub variable verification")
         print("PASS: AWS stack complete and reviewed resources exact")
         print("PASS: ECR encryption, immutability, scanning and retention exact")
-        print("PASS: weekday schedules enabled at 09:00/20:00 Asia/Kolkata")
+        print("PASS: daily schedules enabled at 09:00/20:00 Asia/Kolkata")
         print("PASS: GitHub build/deploy variables and masked instance secret present")
         return 0
     except (

@@ -184,16 +184,39 @@ def report(now: datetime | None = None) -> bool:
     return safe
 
 
+def immediate_report() -> bool:
+    row = collect()
+    safe = (
+        float(row["host_memory_used_mib"]) <= 1024
+        and float(row["host_cpu_pct"]) < 40
+        and float(row["swap_used_mib"]) == 0
+        and float(row["root_disk_pct"]) <= 70
+        and int(row["required_containers_running"]) == 1
+        and int(row["container_restart_count"]) == 0
+        and int(row["oom_kill_count"]) == 0
+    )
+    print("PASS: immediate sizing snapshot contains no host, account or instance identifiers")
+    print(
+        "PASS: immediate t4g.small trial thresholds satisfied"
+        if safe
+        else "FAIL: retain t4g.medium; immediate trial thresholds failed"
+    )
+    return safe
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--sample", action="store_true")
     mode.add_argument("--report", action="store_true")
+    mode.add_argument("--immediate-report", action="store_true")
     args = parser.parse_args()
     try:
         if args.sample:
             append_sample(collect())
             return 0
+        if args.immediate_report:
+            return 0 if immediate_report() else 1
         return 0 if report() else 1
     except (CollectionFailure, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         print("FAIL: sizing evidence collection failed; diagnostics suppressed")

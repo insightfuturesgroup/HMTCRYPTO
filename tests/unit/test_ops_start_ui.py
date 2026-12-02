@@ -12,7 +12,7 @@ def test_start_script_has_order_and_no_migration() -> None:
     assert "/etc/hmt/container-ca/supabase-prod-ca.crt" in source
     assert "rm -f /etc/hmt/container-ca/supabase-prod-ca.crt" not in source
     assert "disk <= 70" in source
-    assert "memory >= 3500000" in source
+    assert "memory >= 1750000" in source
     assert "--no-deps --no-build redis" in source
     assert "for service in api worker private-worker" in source
     assert "--no-deps --no-build ui" in source

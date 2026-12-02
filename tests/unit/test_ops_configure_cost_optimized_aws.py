@@ -23,7 +23,7 @@ def test_template_contract_is_private_least_privilege_and_pre_live_only() -> Non
     assert "AWS::EC2::VPCEndpoint" not in source
     assert "KMS::Key" not in source
     assert "State: ENABLED" in source
-    assert source.count("Type: AWS::SSM::Document") == 1
+    assert source.count("Type: AWS::SSM::Document") == 2
     assert "environment:production-deploy" in source
     assert "@${GitHubOrganizationId}" in source
     assert "@${GitHubRepositoryId}" in source
@@ -128,8 +128,8 @@ class FakeScheduler:
         self.updates = []
 
     def get_schedule(self, *, Name):
-        expression = "cron(0 9 ? * MON-FRI *)" if "start" in Name else "cron(0 20 ? * MON-FRI *)"
-        target = "startInstances" if "start" in Name else "stopInstances"
+        expression = "cron(0 9 * * ? *)" if "start" in Name else "cron(0 20 * * ? *)"
+        target = "startInstances" if "start" in Name else "sendCommand"
         return {
             "Name": Name,
             "Description": "fixture",
@@ -152,7 +152,7 @@ def test_disable_updates_both_schedules_without_changing_targets() -> None:
     assert all(item["ScheduleExpressionTimezone"] == "Asia/Kolkata" for item in scheduler.updates)
     assert {item["Target"]["Arn"].rsplit(":", 1)[-1] for item in scheduler.updates} == {
         "startInstances",
-        "stopInstances",
+        "sendCommand",
     }
 
 
