@@ -63,6 +63,8 @@ from hmt_crypto.api.platform_auth import (
 from hmt_crypto.api.safe_stop import safe_to_stop
 from hmt_crypto.api.secret_store import AwsDeltaSecretStore
 from hmt_crypto.api.settings import ControlApiSettings
+from hmt_crypto.api.tradingview_symbols import resolve_tradingview_perpetual
+from hmt_crypto.domain import Product
 from hmt_crypto.fast_path import (
     ACCOUNT_CHANNEL,
     MARKET_CHANNEL,
@@ -5505,6 +5507,11 @@ def install_platform_routes(
                 mapping = account_mappings.get(product.product_id) or global_mappings.get(
                     product.product_id
                 )
+                explicit_mapping = (
+                    mapping
+                    if mapping is not None and mapping.tradingview_symbol != product.symbol
+                    else None
+                )
                 rows.append(
                     {
                         "productId": product.product_id,
@@ -5518,9 +5525,12 @@ def install_platform_routes(
                         "targetMultiplier": str(row.target_multiplier if row else Decimal("1.25")),
                         "lotMultiplier": row.lot_multiplier if row else 1,
                         "enabled": row.enabled if row else True,
-                        "tradingviewSymbol": (
-                            product.symbol if mapping is None else mapping.tradingview_symbol
-                        ),
+                        "tradingviewSymbol": ""
+                        if explicit_mapping is None
+                        else explicit_mapping.tradingview_symbol,
+                        "tradingviewMappingMode": "automatic"
+                        if explicit_mapping is None
+                        else "override",
                         "source": "account"
                         if product.product_id in account_rows
                         else "global"
@@ -5622,11 +5632,6 @@ def install_platform_routes(
                     row.updated_by_user_id = actor.profile_id
                     row.updated_at = now
                 changed += 1
-                tv_symbol = (
-                    (item.tradingview_symbol or catalogue_products[item.product_id]).strip().upper()
-                )
-                if re.fullmatch(r"[A-Z0-9_.:-]+", tv_symbol) is None:
-                    raise HTTPException(status_code=400, detail="invalid_tradingview_symbol")
                 mapping = await session.scalar(
                     select(TradingViewSymbolMapping).where(
                         TradingViewSymbolMapping.account_id.is_(None)
@@ -5635,6 +5640,13 @@ def install_platform_routes(
                         TradingViewSymbolMapping.product_id == item.product_id,
                     )
                 )
+                tv_symbol = (item.tradingview_symbol or "").strip().upper()
+                if not tv_symbol:
+                    if mapping is not None:
+                        await session.delete(mapping)
+                    continue
+                if re.fullmatch(r"[A-Z0-9_.:-]+", tv_symbol) is None:
+                    raise HTTPException(status_code=400, detail="invalid_tradingview_symbol")
                 if mapping is None:
                     session.add(
                         TradingViewSymbolMapping(
@@ -6036,6 +6048,7 @@ def install_platform_routes(
                     raise HTTPException(status_code=409, detail="webhook_has_no_accounts")
                 accepted: list[str] = []
                 rejected: list[dict[str, str]] = []
+                automatic_products: list[Product] | None = None
                 for link in links:
                     mapping = await session.scalar(
                         select(TradingViewSymbolMapping)
@@ -6050,18 +6063,53 @@ def install_platform_routes(
                         .order_by(desc(TradingViewSymbolMapping.account_id.is_not(None)))
                         .limit(1)
                     )
-                    if mapping is None:
-                        rejected.append(
-                            {
-                                "accountId": str(link.account_id),
-                                "reason": "symbol_mapping_not_found",
-                            }
+                    resolved_product_id: int
+                    resolved_delta_symbol: str
+                    if mapping is not None:
+                        resolved_product_id = mapping.product_id
+                        resolved_delta_symbol = mapping.delta_symbol
+                    else:
+                        if automatic_products is None:
+                            snapshot = await session.scalar(
+                                select(CatalogueSnapshot)
+                                .where(
+                                    CatalogueSnapshot.region == "india",
+                                    CatalogueSnapshot.environment == "prod",
+                                    CatalogueSnapshot.fresh_until > now,
+                                )
+                                .order_by(desc(CatalogueSnapshot.validated_at))
+                                .limit(1)
+                            )
+                            catalogue_rows = (
+                                []
+                                if snapshot is None
+                                else list(
+                                    await session.scalars(
+                                        select(CatalogueProduct).where(
+                                            CatalogueProduct.snapshot_id == snapshot.id
+                                        )
+                                    )
+                                )
+                            )
+                            automatic_products = [row.to_product() for row in catalogue_rows]
+                        resolution = resolve_tradingview_perpetual(
+                            normalized_symbol, automatic_products
                         )
-                        continue
+                        if resolution.product is None:
+                            rejected.append(
+                                {
+                                    "accountId": str(link.account_id),
+                                    "reason": resolution.rejection_reason
+                                    or "automatic_symbol_not_found",
+                                }
+                            )
+                            continue
+                        resolved_product_id = resolution.product.id
+                        resolved_delta_symbol = resolution.product.symbol
                     setting = await session.scalar(
                         select(CryptoContractSetting)
                         .where(
-                            CryptoContractSetting.product_id == mapping.product_id,
+                            CryptoContractSetting.product_id == resolved_product_id,
                             or_(
                                 CryptoContractSetting.account_id == link.account_id,
                                 CryptoContractSetting.account_id.is_(None),
@@ -6137,8 +6185,8 @@ def install_platform_routes(
                             mode=link.mode,
                             external_signal_id=body.signal_id,
                             side=execution_side,
-                            product_id=mapping.product_id,
-                            symbol=mapping.delta_symbol,
+                            product_id=resolved_product_id,
+                            symbol=resolved_delta_symbol,
                             contracts=body.contracts * setting.lot_multiplier,
                             order_type="market",
                             reduce_only=reduce_only,
