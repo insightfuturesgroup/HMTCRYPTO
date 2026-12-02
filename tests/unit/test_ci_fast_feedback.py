@@ -27,6 +27,14 @@ def test_full_suite_and_dependency_cache_are_both_preserved():
     assert "full-suite-pg17" in VERIFY
 
 
+def test_complete_suite_is_nightly_or_manual_not_main_push():
+    assert (
+        '[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \\\n'
+        '            [ "$GITHUB_EVENT_NAME" = schedule ]'
+    ) in VERIFY
+    assert '[ "$GITHUB_REF_NAME" = main ]; }; then' not in VERIFY
+
+
 def test_pr_selection_fails_closed_and_keeps_mandatory_safety():
     assert "tools/ci_affected_tests.py" in VERIFY
     assert "cache-matched-key" in VERIFY
@@ -34,7 +42,7 @@ def test_pr_selection_fails_closed_and_keeps_mandatory_safety():
     assert "-m safety" in VERIFY
 
 
-def test_ecr_admission_requires_successful_full_main_run():
+def test_ecr_admission_requires_successful_exact_sha_main_hygiene_run():
     assert "actions: read" in ECR
     assert "verify.yml/runs" in ECR
     assert "postgres-acceptance" in ECR

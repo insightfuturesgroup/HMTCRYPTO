@@ -48,7 +48,7 @@ jobs:
         run: |
           echo 'recovery=${{ github.event_name == 'workflow_dispatch' && inputs.targeted_recovery == true || github.event_name == 'workflow_dispatch' && inputs.market_recovery == true || github.event_name == 'workflow_dispatch' && inputs.realtime_recovery == true }}' >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || \
-            { [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF_NAME" = main ]; }; then
+            [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo 'full=true' >> "$GITHUB_OUTPUT"
           else
             echo 'full=false' >> "$GITHUB_OUTPUT"
