@@ -183,3 +183,29 @@ policy and BTCUSD/ETHUSD scope are active, and global/account gates remain close
 derived qualification SHA-256 but no credential or secret. Store that digest in the protected worker
 environment only during the separately approved activation window. Stage the qualified account gate
 first and enable the global entry gate last; order admission continues to require both.
+
+## Qualification-bound Hitashi activation
+
+After `qualify-live` prints PASS, use an interactive Session Manager shell at the same reviewed
+release. No credential is accepted in a command argument, environment variable, SSM command text or
+file. The qualification digest is evidence rather than a credential, but the script still collects
+it through a hidden prompt:
+
+```bash
+cd /opt/hmt-crypto
+bash ops/aws/100_activate_hitashi.sh
+```
+
+Enter the exact deployed commit, the 64-character digest printed by `qualify-live`, and type
+`ACTIVATE HITASHI`. The script atomically changes only the protected runtime flags, recreates the
+API and two workers without rebuilding, and returns to closed flags if health verification fails.
+It does not open a database gate. Sign in freshly, open Administration, enable Hitashi account
+entries and exits first, and enable global entries last. Do not activate another account until that
+account independently meets the credential, reconciliation, risk and qualification requirements.
+
+Emergency runtime close (no confirmation and no database or exchange mutation):
+
+```bash
+cd /opt/hmt-crypto
+bash ops/aws/100_activate_hitashi.sh --close
+```

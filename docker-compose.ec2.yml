@@ -52,7 +52,6 @@ services:
     environment:
       HMT_API_BIND_HOST: 0.0.0.0
       HMT_API_BIND_PORT: "8000"
-      HMT_PRIVATE_READ_ONLY: "true"
       HMT_REDIS_URL: redis://redis:6379/0
     depends_on:
       migrate:
@@ -115,7 +114,6 @@ services:
       - deploy/ec2/worker.env
     environment:
       HMT_WORKER_KIND: private
-      HMT_PRIVATE_READ_ONLY: "true"
       HMT_REDIS_URL: redis://redis:6379/0
       HMT_PRIVATE_INTERVAL_SECONDS: "30"
       HMT_PRIVATE_LEASE_SECONDS: "90"
