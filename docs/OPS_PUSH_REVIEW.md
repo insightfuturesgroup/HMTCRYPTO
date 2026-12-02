@@ -52,8 +52,15 @@ RUN ON: [GitHub]
 FOLDER: `cd ~/HMT_Hitashi/HMTCRYPTO-fixes` (local reference; this step uses the browser).
 YOU WILL BE PROMPTED FOR: Nothing. Open HMTCRYPTO > Actions > verify > the latest
 audit-branch/PR commit. Also inspect the PR Checks tab.
-COMMAND: Review backend, ui, postgres-acceptance and deployment-shape jobs and
-download the full-suite-pg17 artifact when available. Do not run a deploy workflow.
+COMMAND: Review the basic-hygiene jobs required by `CI_FAST_FEEDBACK.md`, plus UI
+when changed, PostgreSQL acceptance when `pg_relevant` or a carve-out applies, and
+deployment-shape. Download the full-suite artifact for nightly/manual complete runs
+or a carve-out release; it is not required for every ordinary release. Do not run a
+deploy workflow.
+
+NOTE: Pending workflow alignment, the live workflow may still run PostgreSQL on every
+PR and a complete run after every push to `main`. Report actual enforcement rather
+than claiming the target tiered policy is active.
 EXPECTED OUTPUT: Passing verification jobs with no expected failures. The scoped-FK
 assertion below must run and pass normally:
 
