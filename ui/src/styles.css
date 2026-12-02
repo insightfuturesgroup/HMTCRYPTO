@@ -372,6 +372,24 @@
 .hmt-orders-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--hmt-border); }
 .hmt-orders-toolbar > select { min-height: 40px; }
 .hmt-orders-toolbar__place { margin-left: auto; }
+.hmt-order-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--hmt-border); background: #fff; }
+.hmt-order-summary article { display: grid; gap: 4px; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--hmt-border); }
+.hmt-order-summary article:last-child { border-right: 0; }
+.hmt-order-summary small, .hmt-order-summary span { color: var(--hmt-muted); font-size: 11px; }
+.hmt-order-summary strong { color: var(--hmt-text); font-size: 22px; font-variant-numeric: tabular-nums; }
+.hmt-order-filters { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(190px, .35fr) auto; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--hmt-border); background: #f8fafc; }
+.hmt-order-filters select { min-height: 42px; border: 1px solid var(--hmt-border); border-radius: 7px; background: #fff; padding: 0 12px; color: var(--hmt-text); }
+.hmt-order-filters > span { color: var(--hmt-muted); font-size: 12px; white-space: nowrap; }
+.hmt-dispatch-timing { display: grid; gap: 3px; max-width: 420px; white-space: normal; }
+.hmt-dispatch-timing strong { color: #344054; font-size: 12px; font-weight: 500; }
+.hmt-dispatch-timing small { margin: 0 !important; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .hmt-order-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hmt-order-summary article:nth-child(2) { border-right: 0; }
+  .hmt-order-summary article:nth-child(-n+2) { border-bottom: 1px solid var(--hmt-border); }
+  .hmt-order-filters { grid-template-columns: 1fr; }
+  .hmt-order-filters > span { white-space: normal; }
+}
 .hmt-data-section { margin: 0; border-bottom: 1px solid var(--hmt-border); background: #fff; }
 .hmt-data-section > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--hmt-border); }
 .hmt-data-section > header h3 { margin: 0; color: #1d2939; font-size: 15px; font-weight: 700; }

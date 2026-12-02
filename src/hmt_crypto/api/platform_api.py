@@ -531,6 +531,13 @@ def _utc(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _elapsed_milliseconds(start: datetime | None, end: datetime | None) -> int | None:
+    """Return a safe, non-negative elapsed duration for operator diagnostics."""
+    if start is None or end is None:
+        return None
+    return max(0, int((end - start).total_seconds() * 1000))
+
+
 def _request_id(request: Request) -> str:
     raw = request.headers.get("idempotency-key")
     try:
@@ -4148,6 +4155,23 @@ def install_platform_routes(
                         "errorCode": submission.last_error_code,
                         "createdAt": _utc(intent.created_at),
                         "updatedAt": _utc(submission.updated_at),
+                        "sentAt": (
+                            None if submission.sent_at is None else _utc(submission.sent_at)
+                        ),
+                        "resolvedAt": (
+                            None
+                            if submission.resolved_at is None
+                            else _utc(submission.resolved_at)
+                        ),
+                        "queueMilliseconds": _elapsed_milliseconds(
+                            intent.created_at, submission.sent_at
+                        ),
+                        "acknowledgementMilliseconds": _elapsed_milliseconds(
+                            submission.sent_at, submission.resolved_at
+                        ),
+                        "totalMilliseconds": _elapsed_milliseconds(
+                            intent.created_at, submission.resolved_at
+                        ),
                     }
                     for intent, preview, submission in rows
                 ]

@@ -267,6 +267,11 @@ interface LocalOrderIntent {
   errorCode: string | null;
   createdAt: string;
   updatedAt: string;
+  sentAt: string | null;
+  resolvedAt: string | null;
+  queueMilliseconds: number | null;
+  acknowledgementMilliseconds: number | null;
+  totalMilliseconds: number | null;
 }
 
 interface OrderPreview {
@@ -891,6 +896,13 @@ function displayPrice(value: string | number | null | undefined) {
     useGrouping: false,
     maximumFractionDigits: 10,
   });
+}
+
+function displayDuration(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return "pending";
+  if (value < 1_000) return `${Math.max(0, Math.round(value))} ms`;
+  if (value < 60_000) return `${(value / 1_000).toFixed(value < 10_000 ? 1 : 0)} s`;
+  return `${Math.floor(value / 60_000)}m ${Math.round((value % 60_000) / 1_000)}s`;
 }
 
 function DateTimeCell({ value }: { readonly value: unknown }) {
@@ -2043,6 +2055,8 @@ function AccountStatePage({
   const [openPositionMenu, setOpenPositionMenu] = useState<string | null>(null);
   const accountsRef = useRef<Account[]>([]);
   const [orderIntents, setOrderIntents] = useState<LocalOrderIntent[]>([]);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatus, setOrderStatus] = useState("all");
   const [actions, setActions] = useState<LiveOrderActionRow[]>([]);
   const [modifyOrder, setModifyOrder] = useState<Record<
     string,
@@ -2400,6 +2414,19 @@ function AccountStatePage({
       return positionSortDirection === "asc" ? comparison : -comparison;
     });
   const totalPositionPnl = positionRows.reduce((total, row) => total + Number(row.unrealized_pnl ?? 0), 0);
+  const visibleOrderIntents = orderIntents.filter((intent) => {
+    const search = orderSearch.trim().toLowerCase();
+    const matchesSearch = !search || intent.symbol.toLowerCase().includes(search)
+      || String(intent.exchangeOrderId ?? "").includes(search);
+    const matchesStatus = orderStatus === "all"
+      || (orderStatus === "pending" && ["PENDING", "CLAIMED", "PREPARED", "SENDING"].includes(intent.submissionStatus))
+      || (orderStatus === "confirming" && intent.submissionStatus === "UNCERTAIN")
+      || (orderStatus === "completed" && ["ACCEPTED", "REJECTED", "BLOCKED"].includes(intent.submissionStatus));
+    return matchesSearch && matchesStatus;
+  });
+  const pendingOrderCount = orderIntents.filter((intent) => ["PENDING", "CLAIMED", "PREPARED", "SENDING"].includes(intent.submissionStatus)).length;
+  const confirmingOrderCount = orderIntents.filter((intent) => intent.submissionStatus === "UNCERTAIN").length;
+  const acceptedOrderCount = orderIntents.filter((intent) => intent.submissionStatus === "ACCEPTED").length;
   const sortPositions = (column: typeof positionSort) => {
     if (positionSort === column) {
       setPositionSortDirection((direction) => direction === "asc" ? "desc" : "asc");
@@ -2465,6 +2492,17 @@ function AccountStatePage({
         ) : null}
         {mode === "orders" ? (
           <>
+            <section aria-label="Order status summary" className="hmt-order-summary">
+              <article><small>Waiting for worker</small><strong>{pendingOrderCount}</strong><span>Redis wake-up with 1s fallback</span></article>
+              <article><small>Confirming with Delta</small><strong className={confirmingOrderCount ? "hmt-negative" : ""}>{confirmingOrderCount}</strong><span>Never retry while acknowledgement is uncertain</span></article>
+              <article><small>Accepted locally</small><strong className="hmt-positive">{acceptedOrderCount}</strong><span>Latest 100 submissions</span></article>
+              <article><small>Open Delta orders</small><strong>{state?.openOrders.length ?? 0}</strong><span>{state?.fresh ? "Private reconciliation fresh" : "Reconciliation reconnecting"}</span></article>
+            </section>
+            <section className="hmt-order-filters" aria-label="Order filters">
+              <label className="gtt-search"><Search size={18} /><input aria-label="Search orders" onChange={(event) => setOrderSearch(event.target.value)} placeholder="Search contract or Delta order" value={orderSearch} /></label>
+              <select aria-label="Order dispatch status" onChange={(event) => setOrderStatus(event.target.value)} value={orderStatus}><option value="all">All dispatch states</option><option value="pending">Waiting for worker</option><option value="confirming">Confirming with Delta</option><option value="completed">Completed</option></select>
+              <span>{visibleOrderIntents.length} of {orderIntents.length} shown</span>
+            </section>
             <section className="hmt-data-section">
               <header>
                 <div>
@@ -2476,7 +2514,7 @@ function AccountStatePage({
               <div className="overflow-x-auto"><table className="hmt-trading-table">
                 <thead><tr><th>Submitted</th><th>Contract</th><th>Side</th><th>Type / size</th><th>Reference price</th><th>Dispatch</th><th>Delta order</th><th>Details</th><th>Actions</th></tr></thead>
                 <tbody>
-                  {orderIntents.map((intent) => {
+                  {visibleOrderIntents.map((intent) => {
                     const acknowledgedOrder = intent.exchangeOrderId == null
                       ? undefined
                       : state?.openOrders.find((order) => Number(order.id ?? order.order_id) === intent.exchangeOrderId);
@@ -2494,11 +2532,11 @@ function AccountStatePage({
                     <td>{displayPrice(intent.price)}</td>
                     <td><span className={`hmt-status-badge ${intent.submissionStatus.toLowerCase()}`}>{intent.submissionStatus === "UNCERTAIN" ? "CONFIRMING" : intent.submissionStatus.replaceAll("_", " ")}</span></td>
                     <td>{deltaOrderLabel}</td>
-                    <td>{fillLabel ?? intent.exchangeCancellationReason ?? (intent.submissionStatus === "UNCERTAIN" ? `Confirming with Delta; do not retry · ${intent.uncertainAgeSeconds ?? "unknown"}s · ${intent.uncertainReason?.replaceAll("_", " ") ?? "exchange evidence pending"}${intent.uncertainSeverity ? ` · ${intent.uncertainSeverity}` : ""}` : intent.errorCode) ?? (intent.exchangeOrderId ? "Confirmed by Delta" : intent.submissionStatus === "PENDING" ? "Waiting for worker claim" : "Waiting for Delta acknowledgement")}</td>
+                    <td><span className="hmt-dispatch-timing"><strong>{fillLabel ?? intent.exchangeCancellationReason ?? (intent.submissionStatus === "UNCERTAIN" ? `Confirming with Delta; do not retry · ${intent.uncertainAgeSeconds ?? "unknown"}s · ${intent.uncertainReason?.replaceAll("_", " ") ?? "exchange evidence pending"}${intent.uncertainSeverity ? ` · ${intent.uncertainSeverity}` : ""}` : intent.errorCode) ?? (intent.exchangeOrderId ? "Confirmed by Delta" : intent.submissionStatus === "PENDING" ? "Waiting for worker claim" : "Waiting for Delta acknowledgement")}</strong><small>Queue {displayDuration(intent.queueMilliseconds)} · Delta {displayDuration(intent.acknowledgementMilliseconds)}{intent.totalMilliseconds == null ? "" : ` · total ${displayDuration(intent.totalMilliseconds)}`}</small></span></td>
                     <td>{acknowledgedOrder && canTrade ? <div className="hmt-row-actions"><button onClick={() => void queueAction(acknowledgedOrder, "cancel")} type="button">Cancel</button><button onClick={() => { setModifyOrder(acknowledgedOrder); setModifySize(String(acknowledgedOrder.size ?? "")); setModifyPrice(String(acknowledgedOrder.limit_price ?? "")); }} type="button">Modify</button></div> : intent.submissionStatus === "PENDING" && canTrade ? <div className="hmt-row-actions"><button disabled={cancellingIntentId === intent.intentId} onClick={() => void cancelQueuedIntent(intent.intentId)} type="button">{cancellingIntentId === intent.intentId ? "Cancelling…" : "Cancel"}</button><button disabled title="A queued order cannot be edited. Cancel it and place a replacement, or wait until Delta acknowledges it." type="button">Modify</button></div> : intent.submissionStatus === "UNCERTAIN" && user.role === "admin" ? <button onClick={() => void resolveUncertainIntent(intent.intentId)} type="button">Delete uncertain</button> : ["BLOCKED", "REJECTED", "ACCEPTED"].includes(intent.submissionStatus) && canTrade ? <button onClick={() => void hideCancelledIntent(intent.intentId)} type="button">Delete</button> : <span className="hmt-inline-status">{intent.submissionStatus === "PENDING" ? "Trading permission required" : intent.exchangeOrderId ? "Refreshing order state" : intent.submissionStatus === "CLAIMED" || intent.submissionStatus === "PREPARED" || intent.submissionStatus === "SENDING" ? "Worker claimed · check Delta status" : "No action available"}</span>}</td>
                   </tr>;
                   })}
-                  {orderIntents.length === 0 ? <tr><td colSpan={9}>No locally submitted orders.</td></tr> : null}
+                  {visibleOrderIntents.length === 0 ? <tr><td colSpan={9}>{orderIntents.length === 0 ? "No locally submitted orders." : "No orders match the current filters."}</td></tr> : null}
                 </tbody>
               </table></div>
             </section>

@@ -1,9 +1,23 @@
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
 
-from hmt_crypto.api.platform_api import _page_payload_rows, _payload_decimal, _payload_list
+from hmt_crypto.api.platform_api import (
+    _elapsed_milliseconds,
+    _page_payload_rows,
+    _payload_decimal,
+    _payload_list,
+)
+
+
+def test_elapsed_milliseconds_is_safe_for_operator_diagnostics() -> None:
+    start = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    assert _elapsed_milliseconds(start, start + timedelta(milliseconds=1250)) == 1250
+    assert _elapsed_milliseconds(start, start - timedelta(seconds=1)) == 0
+    assert _elapsed_milliseconds(None, start) is None
+    assert _elapsed_milliseconds(start, None) is None
 
 
 def test_payload_helpers_fail_closed_on_malformed_reconciliation_data() -> None:
