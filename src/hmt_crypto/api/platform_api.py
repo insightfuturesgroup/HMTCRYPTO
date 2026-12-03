@@ -4159,9 +4159,7 @@ def install_platform_routes(
                             None if submission.sent_at is None else _utc(submission.sent_at)
                         ),
                         "resolvedAt": (
-                            None
-                            if submission.resolved_at is None
-                            else _utc(submission.resolved_at)
+                            None if submission.resolved_at is None else _utc(submission.resolved_at)
                         ),
                         "queueMilliseconds": _elapsed_milliseconds(
                             intent.created_at, submission.sent_at
