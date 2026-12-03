@@ -44,6 +44,17 @@ def test_empty_diff_fails_closed():
     assert ci_affected_tests.requires_full_suite(())[0] is True
 
 
+def test_postgres_relevance_is_bounded_and_fail_closed():
+    assert ci_affected_tests.requires_postgres(
+        ("src/hmt_crypto/persistence/repository.py",), uncertain=False
+    )[0]
+    assert ci_affected_tests.requires_postgres(("ui/src/App.tsx",), uncertain=False) == (
+        False,
+        "no PostgreSQL-relevant files changed",
+    )
+    assert ci_affected_tests.requires_postgres(("unknown.bin",), uncertain=True)[0]
+
+
 def test_cli_reads_only_git_diff(monkeypatch, capsys):
     seen = []
 

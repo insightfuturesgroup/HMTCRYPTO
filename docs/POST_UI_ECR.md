@@ -32,9 +32,11 @@ remains available while EC2 is stopped. The repositories use standard AES-256
 encryption, basic scan-on-push and lifecycle cleanup rather than a paid VPC endpoint,
 customer-managed KMS key or self-hosted registry.
 
-The bounded server script pulls by digest using the instance role, refuses to proceed
-unless the live database revision equals the image's Alembic head, and never runs a
-migration. It atomically installs the manifest as root-only
+The bounded server script pulls by digest using the instance role, runs the image's
+forward migration before replacing any application container, then verifies the exact
+Alembic head. Migration failure leaves the existing release active. Migrations must be
+backward-compatible because application rollback does not downgrade the database. It
+atomically installs the manifest as root-only
 `/etc/hmt/arm64-images.env`. Deployment uses both compose files and never builds:
 
 ```bash
@@ -48,16 +50,25 @@ sudo docker compose \
   -f docker-compose.ec2.yml \
   -f deploy/ec2/docker-compose.ecr.yml \
   --env-file /etc/hmt/arm64-images.env \
-  up -d --no-build --no-deps api worker private-worker ui
+  up -d --no-build --no-deps api
+
+# After API health succeeds:
+sudo docker compose \
+  -f docker-compose.ec2.yml \
+  -f deploy/ec2/docker-compose.ecr.yml \
+  --env-file /etc/hmt/arm64-images.env \
+  up -d --no-build --no-deps worker private-worker ui
 ```
 
 The instance uses its role for the temporary ECR login. Do not place an AWS key in
 the repository, environment file, SSM command text, shell history, or server disk.
-Verify the running containers' `RepoDigests`, release SHA, health, closed gates, and
-rollback digest before accepting this checklist item.
+Verify the running containers' `RepoDigests`, release SHA, health, unchanged runtime
+mode/gates, and rollback digest before accepting this checklist item.
 
 If the instance is stopped, automation starts it and leaves it running. It waits for
-SSM, runs only the custom document, and suppresses command output in GitHub. A failed
-health check restores the previous checkout and digest manifest. On the first ECR
-deployment, rollback uses the retained host-built images. Automatic deployment never
-opens a gate, changes a secret, applies a migration, or stops the instance afterward.
+SSM, runs only the custom document, and suppresses command output in GitHub. API is
+replaced and health-checked before workers and UI. Redis and Caddy are not restarted.
+A failed health check restores the previous application checkout and digest manifest.
+Automatic deployment never toggles a gate, changes a secret, or imposes a new
+qualification window. A single-host rolling replacement can still cause a brief API
+interruption; this is gate continuity, not a strict zero-downtime guarantee.

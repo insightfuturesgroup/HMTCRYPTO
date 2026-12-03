@@ -1,4 +1,4 @@
-"""Release preflight must prove a locked production configuration without echoing secrets."""
+"""Release preflight preserves a coherent closed or active production state."""
 
 from __future__ import annotations
 
@@ -79,35 +79,49 @@ def test_locked_production_configuration_passes_without_secret_output(
     assert result == {
         "status": "PASS",
         "reviewedCommit": COMMIT,
+        "runtimeMode": "closed",
         "dispatchEnabled": False,
         "privateReadOnly": True,
         "productionWritesForbidden": True,
-        "entryGatesExpected": "disabled",
+        "qualificationConfigured": False,
+        "entryGatesExpected": "preserved",
         "secretsPrinted": False,
     }
     assert "sb_secret_test" not in repr(result)
     assert "postgres:secret" not in repr(result)
 
 
-def test_preflight_rejects_dispatch_activation(
+def test_active_production_configuration_passes_without_exposing_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _configuration(tmp_path)
-    worker = tmp_path / "worker.env"
-    worker.write_text(
-        worker.read_text(encoding="utf-8").replace(
-            "HMT_LIVE_ORDER_DISPATCH_ENABLED=false",
-            "HMT_LIVE_ORDER_DISPATCH_ENABLED=true",
-        ),
-        encoding="utf-8",
-    )
+    for name in ("api.env", "worker.env"):
+        path = tmp_path / name
+        source = path.read_text(encoding="utf-8")
+        source = source.replace(
+            "PRODUCTION_WRITES_FORBIDDEN=true", "PRODUCTION_WRITES_FORBIDDEN=false"
+        )
+        source = source.replace("HMT_PRIVATE_READ_ONLY=true", "HMT_PRIVATE_READ_ONLY=false")
+        if name == "worker.env":
+            source = source.replace(
+                "HMT_LIVE_ORDER_DISPATCH_ENABLED=false", "HMT_LIVE_ORDER_DISPATCH_ENABLED=true"
+            )
+            source = source.replace(
+                "HMT_LIVE_ORDER_QUALIFICATION_SHA256=\n",
+                "HMT_LIVE_ORDER_QUALIFICATION_SHA256=" + "a" * 64 + "\n",
+            )
+        path.write_text(source, encoding="utf-8")
     _git(monkeypatch)
 
-    with pytest.raises(PreflightError, match="HMT_LIVE_ORDER_DISPATCH_ENABLED"):
-        verify(tmp_path, tmp_path, COMMIT, compose=False)
+    result = verify(tmp_path, tmp_path, COMMIT, compose=False)
+
+    assert result["runtimeMode"] == "active"
+    assert result["dispatchEnabled"] is True
+    assert result["qualificationConfigured"] is True
+    assert "a" * 64 not in repr(result)
 
 
-def test_preflight_rejects_disabled_private_read_only_mode(
+def test_preflight_rejects_mixed_runtime_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _configuration(tmp_path)
@@ -121,7 +135,29 @@ def test_preflight_rejects_disabled_private_read_only_mode(
     )
     _git(monkeypatch)
 
-    with pytest.raises(PreflightError, match="HMT_PRIVATE_READ_ONLY"):
+    with pytest.raises(PreflightError, match="mixed or incomplete"):
+        verify(tmp_path, tmp_path, COMMIT, compose=False)
+
+
+def test_preflight_rejects_active_state_without_qualification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configuration(tmp_path)
+    for name in ("api.env", "worker.env"):
+        path = tmp_path / name
+        source = path.read_text(encoding="utf-8")
+        source = source.replace(
+            "PRODUCTION_WRITES_FORBIDDEN=true", "PRODUCTION_WRITES_FORBIDDEN=false"
+        )
+        source = source.replace("HMT_PRIVATE_READ_ONLY=true", "HMT_PRIVATE_READ_ONLY=false")
+        if name == "worker.env":
+            source = source.replace(
+                "HMT_LIVE_ORDER_DISPATCH_ENABLED=false", "HMT_LIVE_ORDER_DISPATCH_ENABLED=true"
+            )
+        path.write_text(source, encoding="utf-8")
+    _git(monkeypatch)
+
+    with pytest.raises(PreflightError, match="mixed or incomplete"):
         verify(tmp_path, tmp_path, COMMIT, compose=False)
 
 

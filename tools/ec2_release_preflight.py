@@ -1,4 +1,4 @@
-"""Secret-safe, read-only preflight for the locked EC2 production deployment."""
+"""Secret-safe, read-only preflight for a gate-preserving EC2 deployment."""
 
 from __future__ import annotations
 
@@ -54,6 +54,39 @@ def _require(values: dict[str, str], key: str, expected: str | None = None) -> s
     return value
 
 
+def _runtime_mode(api: dict[str, str], worker: dict[str, str]) -> str:
+    """Accept only the two reviewed runtime states; reject every mixed state."""
+    flags = {
+        "api_writes_forbidden": _require(api, "PRODUCTION_WRITES_FORBIDDEN"),
+        "worker_writes_forbidden": _require(worker, "PRODUCTION_WRITES_FORBIDDEN"),
+        "api_private_read_only": _require(api, "HMT_PRIVATE_READ_ONLY"),
+        "worker_private_read_only": _require(worker, "HMT_PRIVATE_READ_ONLY"),
+        "dispatch_enabled": _require(worker, "HMT_LIVE_ORDER_DISPATCH_ENABLED"),
+    }
+    if any(value not in {"true", "false"} for value in flags.values()):
+        raise PreflightError("runtime gate setting must be true or false")
+    digest = worker.get("HMT_LIVE_ORDER_QUALIFICATION_SHA256", "")
+    closed = {
+        "api_writes_forbidden": "true",
+        "worker_writes_forbidden": "true",
+        "api_private_read_only": "true",
+        "worker_private_read_only": "true",
+        "dispatch_enabled": "false",
+    }
+    active = {
+        "api_writes_forbidden": "false",
+        "worker_writes_forbidden": "false",
+        "api_private_read_only": "false",
+        "worker_private_read_only": "false",
+        "dispatch_enabled": "true",
+    }
+    if flags == closed and not digest:
+        return "closed"
+    if flags == active and re.fullmatch(r"[0-9a-f]{64}", digest):
+        return "active"
+    raise PreflightError("mixed or incomplete runtime gate state")
+
+
 def _protected(path: Path, *, ca: bool = False) -> None:
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
@@ -96,8 +129,6 @@ def verify(repo: Path, config: Path, expected_commit: str, *, compose: bool) -> 
         _require(values, "EXECUTION_MODE", "LIVE")
         _require(values, "DELTA_REGION", "india")
         _require(values, "DELTA_ENV", "prod")
-        _require(values, "PRODUCTION_WRITES_FORBIDDEN", "true")
-        _require(values, "HMT_PRIVATE_READ_ONLY", "true")
         _database_url(_require(values, "DATABASE_URL"), direct=False)
     _require(api, "HMT_API_ALLOWED_ORIGIN", "https://crypto.helpmetrade.club")
     _require(api, "HMT_API_COOKIE_SECURE", "true")
@@ -113,10 +144,7 @@ def verify(repo: Path, config: Path, expected_commit: str, *, compose: bool) -> 
     _require(api, "HMT_SUPABASE_SECRET_KEY")
     api_region = _approved_region(api)
     UUID(_require(api, "HMT_API_ACCOUNT_ID"))
-    _require(worker, "HMT_LIVE_ORDER_DISPATCH_ENABLED", "false")
-    _require(worker, "PRODUCTION_WRITES_FORBIDDEN", "true")
-    if worker.get("HMT_LIVE_ORDER_QUALIFICATION_SHA256", ""):
-        raise PreflightError("qualification digest must be empty during locked deployment")
+    runtime_mode = _runtime_mode(api, worker)
     if _approved_region(worker) != api_region:
         raise PreflightError("API and worker HMT_AWS_REGION must match")
     runtime_user, _ = _database_url(_require(migration, "DATABASE_URL"), direct=False)
@@ -151,10 +179,12 @@ def verify(repo: Path, config: Path, expected_commit: str, *, compose: bool) -> 
     return {
         "status": "PASS",
         "reviewedCommit": head,
-        "dispatchEnabled": False,
-        "privateReadOnly": True,
-        "productionWritesForbidden": True,
-        "entryGatesExpected": "disabled",
+        "runtimeMode": runtime_mode,
+        "dispatchEnabled": runtime_mode == "active",
+        "privateReadOnly": runtime_mode == "closed",
+        "productionWritesForbidden": runtime_mode == "closed",
+        "qualificationConfigured": runtime_mode == "active",
+        "entryGatesExpected": "preserved",
         "secretsPrinted": False,
     }
 

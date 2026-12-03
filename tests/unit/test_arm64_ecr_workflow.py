@@ -56,18 +56,20 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
     assert "server output suppressed" in source
 
 
-def test_server_deploy_is_migration_free_and_has_rollback() -> None:
+def test_server_deploy_migrates_before_replacement_and_preserves_runtime_state() -> None:
     source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
-    revision_source = (ROOT / "src/hmt_crypto/persistence/release_revision.py").read_text()
     assert "hmt_crypto.persistence.release_revision" in source
     assert '--network host \\\n  --env-file "$config/migration.env"' in source
     assert "alembic current" not in source
-    assert "alembic upgrade" not in source
-    assert "database revision does not match image head" in revision_source
-    assert "no migration run" in revision_source
+    assert '--entrypoint alembic "$api_image" upgrade head' in source
+    assert source.index("upgrade head") < source.index('mv -f "$manifest_tmp" "$manifest"')
     assert "rollback()" in source
     assert "previous-arm64-images.env" in source
-    assert "PRODUCTION_WRITES_FORBIDDEN" not in source
+    assert 'sha256sum "$config/api.env"' in source
+    assert 'sha256sum "$config/worker.env"' in source
+    assert '[[ "$post_mode" == "$runtime_mode" ]]' in source
+    assert "up -d --no-deps --no-build redis" not in source
+    assert "up -d --no-deps --no-build ui caddy" not in source
     assert "tools/ec2_release_preflight.py" in source
 
 
