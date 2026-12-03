@@ -83,6 +83,7 @@ def set_runtime(config: Path, *, activate: bool, digest: str = "") -> None:
     worker_lines, worker = _read(worker_path)
     closed = (
         api.get("HMT_PRIVATE_READ_ONLY") == "true"
+        and api.get("PRODUCTION_WRITES_FORBIDDEN") == "true"
         and worker.get("HMT_PRIVATE_READ_ONLY") == "true"
         and worker.get("PRODUCTION_WRITES_FORBIDDEN") == "true"
         and worker.get("HMT_LIVE_ORDER_DISPATCH_ENABLED") == "false"
@@ -90,14 +91,26 @@ def set_runtime(config: Path, *, activate: bool, digest: str = "") -> None:
     )
     active = (
         api.get("HMT_PRIVATE_READ_ONLY") == "false"
+        and api.get("PRODUCTION_WRITES_FORBIDDEN") == "false"
         and worker.get("HMT_PRIVATE_READ_ONLY") == "false"
         and worker.get("PRODUCTION_WRITES_FORBIDDEN") == "false"
         and worker.get("HMT_LIVE_ORDER_DISPATCH_ENABLED") == "true"
         and worker.get("HMT_LIVE_ORDER_QUALIFICATION_SHA256") == digest
     )
-    if activate and not (closed or active):
+    legacy_active = (
+        api.get("HMT_PRIVATE_READ_ONLY") == "false"
+        and api.get("PRODUCTION_WRITES_FORBIDDEN") == "true"
+        and worker.get("HMT_PRIVATE_READ_ONLY") == "false"
+        and worker.get("PRODUCTION_WRITES_FORBIDDEN") == "false"
+        and worker.get("HMT_LIVE_ORDER_DISPATCH_ENABLED") == "true"
+        and worker.get("HMT_LIVE_ORDER_QUALIFICATION_SHA256") == digest
+    )
+    if activate and not (closed or active or legacy_active):
         raise ConfigError("runtime flags are not in the reviewed closed or exact active state")
-    api_changes = {"HMT_PRIVATE_READ_ONLY": "false" if activate else "true"}
+    api_changes = {
+        "HMT_PRIVATE_READ_ONLY": "false" if activate else "true",
+        "PRODUCTION_WRITES_FORBIDDEN": "false" if activate else "true",
+    }
     worker_changes = {
         "HMT_PRIVATE_READ_ONLY": "false" if activate else "true",
         "PRODUCTION_WRITES_FORBIDDEN": "false" if activate else "true",
