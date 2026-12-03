@@ -105,7 +105,7 @@ def test_manual_only_workflow_keeps_safety_and_no_full_suite_in_recovery_job():
     assert "--network none" in job
     assert "--testmon" not in job
     assert "--junitxml=/test-results/targeted-recovery.xml" in job
-    assert "--testmon-noselect" in source
+    assert "--testmon-noselect" not in source
 
 
 def test_deployment_default_still_requires_full_main_and_exception_is_explicit():

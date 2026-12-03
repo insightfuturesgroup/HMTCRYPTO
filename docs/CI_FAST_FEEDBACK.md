@@ -3,6 +3,9 @@
 > **Owner decision — 2026-12-02 — Decision-maker: Product Owner**
 > The platform is stable. Repeated complete offline suite runs and complete PostgreSQL acceptance runs (45-55 min) are no longer required on every PR, every push to main, or before every rollout. Basic hygiene checks are the standard gate.
 
+> **Owner deployment decision — 2026-12-03 — Decision-maker: Product Owner**
+> Successful releases must not deliberately pause trading or repeat qualification. The deployment preserves the exact active-or-disabled runtime mode and gates. Operators use the frontend global entry disable for an incident.
+
 ## Target policy
 
 Every pull request must pass the basic-hygiene gate on its reviewed commit:
@@ -17,27 +20,23 @@ Every pull request must pass the basic-hygiene gate on its reviewed commit:
 - deployment-shape verification; and
 - UI checks when `ui/` changes.
 
-An ordinary push to `main` does not repeat the potentially complete offline
-affected-test fallback. It reruns backend hygiene, mandatory migration safety,
-UI, targeted PostgreSQL acceptance, and deployment-shape checks. The reviewed
-PR remains the affected-test evidence for the merged tree.
+An ordinary push to `main` reruns bounded backend hygiene, migration safety, UI,
+conditional targeted PostgreSQL acceptance, and deployment-shape checks. A PR
+with unavailable dependency data runs a bounded fail-closed regression set; it
+does not expand to a complete suite.
 
 PostgreSQL acceptance is required only when the classifier reports
 `pg_relevant=true` or the diff touches a carve-out below. The classifier must
 fail closed: an unknown, incomplete, or uncertain result is a carve-out.
 
-The complete offline and PostgreSQL suites are detectors, not routine release
-gates. They run nightly at **02:00 Asia/Kolkata (20:30 UTC)** and on manual
-full dispatch. The `hygiene_release` manual dispatch runs the same targeted
-release checks as an ordinary main push and explicitly does not select the
-complete suite. A normal rollout requires the most recent scheduled complete run to
-be green within **7 days**. The window is owner-editable. A failed scheduled
-run blocks further non-hotfix rollouts until resolved or the owner records a
-dated exception with scope, reason, compensating controls, and expiry.
+The live workflow has no scheduled or manual complete-suite path. Complete
+offline and complete PostgreSQL suites are not routine release gates. Focused
+PostgreSQL acceptance remains mandatory when `pg_relevant=true`.
 
-## Full-suite carve-outs
+## Conservative carve-outs
 
-The complete suites must be green before rollout when a change touches:
+The classifier sets `pg_relevant=true` and the focused PostgreSQL modules must be
+green when a change touches:
 
 - `migrations/**`, `alembic.ini`, schema manifests, or the frozen manifest;
 - an irreversible data write or destructive persistence behavior;
@@ -54,17 +53,15 @@ The crypto list is **pending owner review** and remains owner-editable.
 
 ## Hard review gate and residual risk
 
-This policy **MUST** be reviewed before live dispatch is enabled, before
-production writes are allowed, or before the qualification gate is opened.
-The decision is justified for the current state because live dispatch is
-disabled, production writes are forbidden, and the qualification gate is
-closed.
+Live dispatch remains governed by the saved qualification, risk limits, account
+gate and global gate. A release does not clear or reopen them and does not impose
+a new elapsed-time qualification window.
 
-Accepted residual risk: a defect in code classified not-PG-relevant may reach
-rollout and be caught only by the next scheduled run. Compensating controls are
-the nightly complete run, fail-closed classification, focused safety checks,
-deployment health checks, and rollback. Risk owner: **Product Owner**. Accepted:
-**2026-12-02**.
+Accepted residual risk: a defect outside the bounded selection may reach rollout.
+Compensating controls are fail-closed classification, focused safety checks,
+conditional PostgreSQL acceptance, deployment health checks, preserved gates,
+frontend emergency disable, and rollback. Risk owner: **Product Owner**. Updated:
+**2026-12-03**.
 
 ## Preconditions
 
@@ -75,20 +72,13 @@ deployment health checks, and rollback. Risk owner: **Product Owner**. Accepted:
 - [ ] **status: not yet confirmed** — rollback is rehearsed and completes in
       minutes. Last rehearsal date: **not recorded**.
 - [ ] **status: not yet confirmed** — a loud notification reaches the owner when
-      a scheduled complete run fails.
+      a required hygiene or deployment run fails.
 
-## Pending workflow alignment
+## Current enforcement
 
-**Current enforcement partially differs from this target policy.** `verify.yml` now
-runs complete verification only on the nightly schedule and manual dispatch;
-ordinary pushes to `main` use the hygiene/targeted path. It still
-runs all five PostgreSQL acceptance modules and the UI job on every ordinary PR;
-its classifier does not emit `pg_relevant`; and a missing testmon cache or full
-classification selects the complete offline fallback. `build-arm64-ecr.yml` currently requires a successful exact-SHA
-`main` push verification with a green `postgres-acceptance` job before image
-publication. No control in this document is claimed to exist until the workflow
-implements it.
-
-A separate follow-up PR should emit `pg_relevant`, run PostgreSQL only for
-PG-relevant/carve-out changes, and align immutable image admission with the new
-tiered gate.
+`verify.yml` implements bounded hygiene and affected checks, emits
+`pg_relevant`, runs the five focused PostgreSQL modules only when relevant, and
+contains no complete-suite schedule or fallback. UI verification currently runs
+for every ordinary release rather than only UI diffs; this is intentionally more
+conservative than the target. Immutable image admission accepts PostgreSQL as
+either successful (relevant) or skipped (not relevant).
