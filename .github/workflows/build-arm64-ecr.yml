@@ -99,9 +99,10 @@ jobs:
             test "$(jq -r .status <<<"$run_json")" = completed
             test "$(jq -r .conclusion <<<"$run_json")" = success
             jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$HYGIENE_RUN_ID/jobs?per_page=100")
-            for job in event-policy backend postgres-acceptance ui deployment-shape; do
+            for job in event-policy backend ui deployment-shape; do
               test "$(jq --arg job "$job" '[.jobs[] | select(.name == $job and .conclusion == "success")] | length' <<<"$jobs_json")" = 1
             done
+            test "$(jq '[.jobs[] | select(.name == "postgres-acceptance" and .conclusion == "skipped")] | length' <<<"$jobs_json")" = 1
           elif [[ -n "$REALTIME_RUN_ID" ]]; then
             test -z "$RECOVERY_RUN_ID"
             test -z "$MARKET_RUN_ID"

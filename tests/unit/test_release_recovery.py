@@ -113,4 +113,7 @@ def test_deployment_default_still_requires_full_main_and_exception_is_explicit()
     assert "github.event_name == 'workflow_dispatch' && inputs.recovery_run_id" in source
     assert '--recovery-run "$RECOVERY_RUN_ID"' in source
     assert "git merge-base --is-ancestor HEAD origin/main" in source
-    assert "verify.yml/runs?branch=main&event=push&status=success" in source
+    assert 'test "$(jq -r .head_sha <<<"$run_json")" = "$RELEASE_SHA"' in source
+    assert 'test "$(jq -r .status <<<"$run_json")" = completed' in source
+    assert 'test "$(jq -r .conclusion <<<"$run_json")" = success' in source
+    assert "for job in event-policy backend ui deployment-shape" in source

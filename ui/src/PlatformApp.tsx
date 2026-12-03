@@ -267,6 +267,11 @@ interface LocalOrderIntent {
   errorCode: string | null;
   createdAt: string;
   updatedAt: string;
+  sentAt: string | null;
+  resolvedAt: string | null;
+  queueMilliseconds: number | null;
+  acknowledgementMilliseconds: number | null;
+  totalMilliseconds: number | null;
 }
 
 interface OrderPreview {
@@ -891,6 +896,13 @@ function displayPrice(value: string | number | null | undefined) {
     useGrouping: false,
     maximumFractionDigits: 10,
   });
+}
+
+function displayDuration(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return "pending";
+  if (value < 1_000) return `${Math.max(0, Math.round(value))} ms`;
+  if (value < 60_000) return `${(value / 1_000).toFixed(value < 10_000 ? 1 : 0)} s`;
+  return `${Math.floor(value / 60_000)}m ${Math.round((value % 60_000) / 1_000)}s`;
 }
 
 function DateTimeCell({ value }: { readonly value: unknown }) {
@@ -2036,8 +2048,15 @@ function AccountStatePage({
   const [state, setState] = useState<AccountState | null>(null);
   const [positionStates, setPositionStates] = useState<Array<{ account: Account; state: AccountState }>>([]);
   const [positionSearch, setPositionSearch] = useState("");
+  const [positionSide, setPositionSide] = useState<"all" | "long" | "short">("all");
+  const [positionFreshness, setPositionFreshness] = useState<"all" | "live" | "reconnecting">("all");
+  const [positionSort, setPositionSort] = useState<"contract" | "account" | "contracts" | "entry" | "mark" | "pnl">("pnl");
+  const [positionSortDirection, setPositionSortDirection] = useState<"asc" | "desc">("desc");
+  const [openPositionMenu, setOpenPositionMenu] = useState<string | null>(null);
   const accountsRef = useRef<Account[]>([]);
   const [orderIntents, setOrderIntents] = useState<LocalOrderIntent[]>([]);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatus, setOrderStatus] = useState("all");
   const [actions, setActions] = useState<LiveOrderActionRow[]>([]);
   const [modifyOrder, setModifyOrder] = useState<Record<
     string,
@@ -2364,12 +2383,58 @@ function AccountStatePage({
   }> = (accountId === "all"
     ? positionStates.flatMap(({ account, state: accountState }) => accountState.positions.map((row) => ({ ...row, _accountId: account.id, _accountName: account.profileName, _fresh: accountState.fresh })))
     : (state?.positions ?? []).map((row) => ({ ...row, _accountId: accountId, _accountName: selected?.profileName ?? "—", _fresh: state?.fresh ?? false })))
-    .filter((row) => String(
-      ("product_symbol" in row ? row.product_symbol : undefined)
-      ?? ("product_id" in row ? row.product_id : undefined)
-      ?? "",
-    ).toLowerCase().includes(positionSearch.trim().toLowerCase()));
+    .filter((row) => {
+      const matchesSearch = String(
+        ("product_symbol" in row ? row.product_symbol : undefined)
+        ?? ("product_id" in row ? row.product_id : undefined)
+        ?? "",
+      ).toLowerCase().includes(positionSearch.trim().toLowerCase());
+      const fields = row as Record<string, unknown>;
+      const size = Number(fields.size ?? fields.contracts ?? 0);
+      const matchesSide = positionSide === "all"
+        || (positionSide === "long" ? size >= 0 : size < 0);
+      const matchesFreshness = positionFreshness === "all"
+        || (positionFreshness === "live" ? row._fresh : !row._fresh);
+      return matchesSearch && matchesSide && matchesFreshness;
+    })
+    .sort((left, right) => {
+      const value = (row: Record<string, unknown> & { _accountName: string }) => {
+        if (positionSort === "contract") return String(row.product_symbol ?? row.product_id ?? "").toLowerCase();
+        if (positionSort === "account") return row._accountName.toLowerCase();
+        if (positionSort === "contracts") return Math.abs(Number(row.size ?? row.contracts ?? 0));
+        if (positionSort === "entry") return Number(row.entry_price ?? 0);
+        if (positionSort === "mark") return Number(row.mark_price ?? 0);
+        return Number(row.unrealized_pnl ?? 0);
+      };
+      const leftValue = value(left);
+      const rightValue = value(right);
+      const comparison = typeof leftValue === "string" && typeof rightValue === "string"
+        ? leftValue.localeCompare(rightValue)
+        : Number(leftValue) - Number(rightValue);
+      return positionSortDirection === "asc" ? comparison : -comparison;
+    });
   const totalPositionPnl = positionRows.reduce((total, row) => total + Number(row.unrealized_pnl ?? 0), 0);
+  const visibleOrderIntents = orderIntents.filter((intent) => {
+    const search = orderSearch.trim().toLowerCase();
+    const matchesSearch = !search || intent.symbol.toLowerCase().includes(search)
+      || String(intent.exchangeOrderId ?? "").includes(search);
+    const matchesStatus = orderStatus === "all"
+      || (orderStatus === "pending" && ["PENDING", "CLAIMED", "PREPARED", "SENDING"].includes(intent.submissionStatus))
+      || (orderStatus === "confirming" && intent.submissionStatus === "UNCERTAIN")
+      || (orderStatus === "completed" && ["ACCEPTED", "REJECTED", "BLOCKED"].includes(intent.submissionStatus));
+    return matchesSearch && matchesStatus;
+  });
+  const pendingOrderCount = orderIntents.filter((intent) => ["PENDING", "CLAIMED", "PREPARED", "SENDING"].includes(intent.submissionStatus)).length;
+  const confirmingOrderCount = orderIntents.filter((intent) => intent.submissionStatus === "UNCERTAIN").length;
+  const acceptedOrderCount = orderIntents.filter((intent) => intent.submissionStatus === "ACCEPTED").length;
+  const sortPositions = (column: typeof positionSort) => {
+    if (positionSort === column) {
+      setPositionSortDirection((direction) => direction === "asc" ? "desc" : "asc");
+    } else {
+      setPositionSort(column);
+      setPositionSortDirection(column === "contract" || column === "account" ? "asc" : "desc");
+    }
+  };
   return (
     <>
       <Panel
@@ -2427,6 +2492,17 @@ function AccountStatePage({
         ) : null}
         {mode === "orders" ? (
           <>
+            <section aria-label="Order status summary" className="hmt-order-summary">
+              <article><small>Waiting for worker</small><strong>{pendingOrderCount}</strong><span>Redis wake-up with 1s fallback</span></article>
+              <article><small>Confirming with Delta</small><strong className={confirmingOrderCount ? "hmt-negative" : ""}>{confirmingOrderCount}</strong><span>Never retry while acknowledgement is uncertain</span></article>
+              <article><small>Accepted locally</small><strong className="hmt-positive">{acceptedOrderCount}</strong><span>Latest 100 submissions</span></article>
+              <article><small>Open Delta orders</small><strong>{state?.openOrders.length ?? 0}</strong><span>{state?.fresh ? "Private reconciliation fresh" : "Reconciliation reconnecting"}</span></article>
+            </section>
+            <section className="hmt-order-filters" aria-label="Order filters">
+              <label className="gtt-search"><Search size={18} /><input aria-label="Search orders" onChange={(event) => setOrderSearch(event.target.value)} placeholder="Search contract or Delta order" value={orderSearch} /></label>
+              <select aria-label="Order dispatch status" onChange={(event) => setOrderStatus(event.target.value)} value={orderStatus}><option value="all">All dispatch states</option><option value="pending">Waiting for worker</option><option value="confirming">Confirming with Delta</option><option value="completed">Completed</option></select>
+              <span>{visibleOrderIntents.length} of {orderIntents.length} shown</span>
+            </section>
             <section className="hmt-data-section">
               <header>
                 <div>
@@ -2438,7 +2514,7 @@ function AccountStatePage({
               <div className="overflow-x-auto"><table className="hmt-trading-table">
                 <thead><tr><th>Submitted</th><th>Contract</th><th>Side</th><th>Type / size</th><th>Reference price</th><th>Dispatch</th><th>Delta order</th><th>Details</th><th>Actions</th></tr></thead>
                 <tbody>
-                  {orderIntents.map((intent) => {
+                  {visibleOrderIntents.map((intent) => {
                     const acknowledgedOrder = intent.exchangeOrderId == null
                       ? undefined
                       : state?.openOrders.find((order) => Number(order.id ?? order.order_id) === intent.exchangeOrderId);
@@ -2456,11 +2532,11 @@ function AccountStatePage({
                     <td>{displayPrice(intent.price)}</td>
                     <td><span className={`hmt-status-badge ${intent.submissionStatus.toLowerCase()}`}>{intent.submissionStatus === "UNCERTAIN" ? "CONFIRMING" : intent.submissionStatus.replaceAll("_", " ")}</span></td>
                     <td>{deltaOrderLabel}</td>
-                    <td>{fillLabel ?? intent.exchangeCancellationReason ?? (intent.submissionStatus === "UNCERTAIN" ? `Confirming with Delta; do not retry · ${intent.uncertainAgeSeconds ?? "unknown"}s · ${intent.uncertainReason?.replaceAll("_", " ") ?? "exchange evidence pending"}${intent.uncertainSeverity ? ` · ${intent.uncertainSeverity}` : ""}` : intent.errorCode) ?? (intent.exchangeOrderId ? "Confirmed by Delta" : intent.submissionStatus === "PENDING" ? "Waiting for worker claim" : "Waiting for Delta acknowledgement")}</td>
+                    <td><span className="hmt-dispatch-timing"><strong>{fillLabel ?? intent.exchangeCancellationReason ?? (intent.submissionStatus === "UNCERTAIN" ? `Confirming with Delta; do not retry · ${intent.uncertainAgeSeconds ?? "unknown"}s · ${intent.uncertainReason?.replaceAll("_", " ") ?? "exchange evidence pending"}${intent.uncertainSeverity ? ` · ${intent.uncertainSeverity}` : ""}` : intent.errorCode) ?? (intent.exchangeOrderId ? "Confirmed by Delta" : intent.submissionStatus === "PENDING" ? "Waiting for worker claim" : "Waiting for Delta acknowledgement")}</strong><small>Queue {displayDuration(intent.queueMilliseconds)} · Delta {displayDuration(intent.acknowledgementMilliseconds)}{intent.totalMilliseconds == null ? "" : ` · total ${displayDuration(intent.totalMilliseconds)}`}</small></span></td>
                     <td>{acknowledgedOrder && canTrade ? <div className="hmt-row-actions"><button onClick={() => void queueAction(acknowledgedOrder, "cancel")} type="button">Cancel</button><button onClick={() => { setModifyOrder(acknowledgedOrder); setModifySize(String(acknowledgedOrder.size ?? "")); setModifyPrice(String(acknowledgedOrder.limit_price ?? "")); }} type="button">Modify</button></div> : intent.submissionStatus === "PENDING" && canTrade ? <div className="hmt-row-actions"><button disabled={cancellingIntentId === intent.intentId} onClick={() => void cancelQueuedIntent(intent.intentId)} type="button">{cancellingIntentId === intent.intentId ? "Cancelling…" : "Cancel"}</button><button disabled title="A queued order cannot be edited. Cancel it and place a replacement, or wait until Delta acknowledges it." type="button">Modify</button></div> : intent.submissionStatus === "UNCERTAIN" && user.role === "admin" ? <button onClick={() => void resolveUncertainIntent(intent.intentId)} type="button">Delete uncertain</button> : ["BLOCKED", "REJECTED", "ACCEPTED"].includes(intent.submissionStatus) && canTrade ? <button onClick={() => void hideCancelledIntent(intent.intentId)} type="button">Delete</button> : <span className="hmt-inline-status">{intent.submissionStatus === "PENDING" ? "Trading permission required" : intent.exchangeOrderId ? "Refreshing order state" : intent.submissionStatus === "CLAIMED" || intent.submissionStatus === "PREPARED" || intent.submissionStatus === "SENDING" ? "Worker claimed · check Delta status" : "No action available"}</span>}</td>
                   </tr>;
                   })}
-                  {orderIntents.length === 0 ? <tr><td colSpan={9}>No locally submitted orders.</td></tr> : null}
+                  {visibleOrderIntents.length === 0 ? <tr><td colSpan={9}>{orderIntents.length === 0 ? "No locally submitted orders." : "No orders match the current filters."}</td></tr> : null}
                 </tbody>
               </table></div>
             </section>
@@ -2485,23 +2561,31 @@ function AccountStatePage({
           </>
         ) : (
           <section className="hmt-data-section hmt-positions-workspace">
-            <header><div><h3>Open positions ({positionRows.length})</h3><p>Delta India perpetual positions · live private reconciliation</p></div><strong className={totalPositionPnl < 0 ? "hmt-negative" : "hmt-positive"}>Unrealized P&amp;L&nbsp; {totalPositionPnl >= 0 ? "+" : ""}{totalPositionPnl.toFixed(8)}</strong></header>
-            <div className="hmt-position-filters"><label className="gtt-search"><Search size={18} /><input aria-label="Search positions" onChange={(event) => setPositionSearch(event.target.value)} placeholder="Search instrument" value={positionSearch} /></label><select aria-label="Position account" onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }} value={accountId}><option value="all">All Accounts</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}</select><button className="hmt-secondary-button" onClick={() => load(accountId)} type="button"><RefreshCw size={16} /> Refresh</button></div>
-            <div className="overflow-x-auto"><table className="hmt-trading-table">
-              <thead><tr><th>Contract</th><th>Account</th><th>Side</th><th>Contracts</th><th>Entry</th><th>Mark</th><th>Liquidation</th><th>Margin</th><th>Unrealized P&amp;L</th><th>Action</th></tr></thead>
+            <header className="hmt-position-heading"><div><h3>Open positions ({positionRows.length})</h3><p>Delta India perpetual positions · live private reconciliation</p></div><strong className={totalPositionPnl < 0 ? "hmt-negative" : "hmt-positive"}><small>Unrealized P&amp;L · matching positions</small>{totalPositionPnl >= 0 ? "+" : ""}{totalPositionPnl.toFixed(8)}</strong></header>
+            <div className="hmt-position-filters">
+              <label className="gtt-search"><Search size={18} /><input aria-label="Search positions" onChange={(event) => setPositionSearch(event.target.value)} placeholder="Search instrument" value={positionSearch} /></label>
+              <select aria-label="Position account" onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }} value={accountId}><option value="all">All Accounts</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}</select>
+              <select aria-label="Position side" onChange={(event) => setPositionSide(event.target.value as typeof positionSide)} value={positionSide}><option value="all">All Sides</option><option value="long">Long</option><option value="short">Short</option></select>
+              <select aria-label="Position freshness" onChange={(event) => setPositionFreshness(event.target.value as typeof positionFreshness)} value={positionFreshness}><option value="all">All States</option><option value="live">Live</option><option value="reconnecting">Reconnecting</option></select>
+              <button className="hmt-secondary-button" onClick={() => load(accountId)} type="button"><RefreshCw size={16} /> Refresh</button>
+            </div>
+            <nav aria-label="Position views" className="hmt-position-tabs"><button aria-current="page" type="button">All positions</button><span>{positionRows.filter((row) => row._fresh).length} live</span></nav>
+            <div className="overflow-x-auto"><table className="hmt-trading-table hmt-position-table">
+              <thead><tr><th><button onClick={() => sortPositions("contract")} type="button">Contract <span aria-hidden="true">↕</span></button></th><th><button onClick={() => sortPositions("account")} type="button">Account <span aria-hidden="true">↕</span></button></th><th>Side</th><th><button onClick={() => sortPositions("contracts")} type="button">Contracts <span aria-hidden="true">↕</span></button></th><th><button onClick={() => sortPositions("entry")} type="button">Entry <span aria-hidden="true">↕</span></button></th><th><button onClick={() => sortPositions("mark")} type="button">Mark <span aria-hidden="true">↕</span></button></th><th>Liquidation</th><th>Margin</th><th><button onClick={() => sortPositions("pnl")} type="button">Unrealized P&amp;L <span aria-hidden="true">↕</span></button></th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {positionRows.map((row, index) => {
                   const size = Number(row.size ?? row.contracts ?? 0);
                   const pnl = Number(row.unrealized_pnl ?? 0);
                   const rowAccount = accounts.find((account) => account.id === row._accountId);
                   const canExitRow = !readOnlyMode && user.role !== "viewer" && rowAccount?.permission !== "view";
-                  return <tr key={`${String(row.product_id ?? index)}-${index}`}>
+                  const rowKey = `${row._accountId}-${String(row.product_id ?? index)}`;
+                  return <tr key={rowKey}>
                     <td><strong>{String(row.product_symbol ?? `Product ${row.product_id ?? "—"}`)}</strong><small>{String(row.margin_mode ?? "Perpetual")}</small></td>
                     <td><strong>{String(row._accountName)}</strong><small>{row._fresh ? "Live" : "Reconnecting"}</small></td>
                     <td><span className={`hmt-side-badge ${size < 0 ? "sell" : "buy"}`}>{size < 0 ? "SHORT" : "LONG"}</span></td>
                     <td>{Math.abs(size)}</td><td>{String(row.entry_price ?? "—")}</td><td>{String(row.mark_price ?? "—")}</td><td>{String(row.liquidation_price ?? "—")}</td><td>{String(row.margin ?? "—")}</td>
                     <td className={pnl < 0 ? "hmt-negative" : "hmt-positive"}>{String(row.unrealized_pnl ?? "—")}</td>
-                    <td>{canExitRow ? <button className="hmt-exit-button" disabled={exitingPosition} onClick={() => void exitPositionImmediately(row)} type="button">{exitingPosition ? "Sending…" : "Exit now"}</button> : "—"}</td>
+                    <td className="hmt-position-action-cell"><button aria-expanded={openPositionMenu === rowKey} aria-label={`Actions for ${String(row.product_symbol ?? "position")}`} className="hmt-position-action" onClick={() => setOpenPositionMenu((current) => current === rowKey ? null : rowKey)} type="button"><MoreVertical size={18} /></button>{openPositionMenu === rowKey ? <div className="hmt-position-menu" role="menu"><strong>{String(row.product_symbol ?? `Product ${row.product_id ?? "—"}`)}</strong><small>Reduce-only controls</small>{canExitRow ? <button disabled={exitingPosition} onClick={() => { setOpenPositionMenu(null); void exitPositionImmediately(row); }} role="menuitem" type="button">{exitingPosition ? "Sending…" : "Exit position"}</button> : <span>Trading permission required</span>}</div> : null}</td>
                   </tr>;
                 })}
                 {positionRows.length === 0 ? <tr><td className="hmt-position-empty" colSpan={10}><strong>No open positions</strong><span>Active Delta positions will appear here automatically.</span></td></tr> : null}
