@@ -367,6 +367,7 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
         scope,
         owner_id=_OWNER,
         authority=authority,
+        action_timeout=timedelta(seconds=25),
     )
     try:
         pending = asyncio.create_task(first.run_once())
@@ -394,6 +395,7 @@ async def test_cancelled_worker_resumes_same_inflight_operation_without_reexecut
             scope,
             owner_id=uuid4(),
             authority=replacement_authority,
+            action_timeout=timedelta(seconds=25),
         )
         assert (await resumed.run_once()).disposition == "ADVANCED"
         assert calls == 1
