@@ -70,4 +70,7 @@ def test_market_release_is_manual_and_keeps_safety_and_immutable_deploy():
     assert 'test "$(jq -r .head_sha <<<"$run_json")" = "$RELEASE_SHA"' in build
     assert 'test "$(jq -r .event <<<"$run_json")" = workflow_dispatch' in build
     assert "for job in event-policy backend ui deployment-shape" in build
-    assert 'select(.name == "postgres-acceptance" and .conclusion == "skipped")' in build
+    assert (
+        'select(.name == "postgres-acceptance" and '
+        '(.conclusion == "success" or .conclusion == "skipped"))'
+    ) in build

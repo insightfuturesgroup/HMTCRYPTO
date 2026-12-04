@@ -45,3 +45,19 @@ it("renders live last trade separately from mark and protects it from recovery s
   expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   expect(screen.getByText(/Stale/)).toBeInTheDocument();
 });
+
+it("offers a desktop control to collapse the market rail", async () => {
+  const onCollapseDesktop = vi.fn();
+  render(
+    <CryptoMarketRail
+      csrf="fake-csrf"
+      onCollapseDesktop={onCollapseDesktop}
+      onClose={() => {}}
+      onTrade={vi.fn()}
+      open
+    />,
+  );
+
+  act(() => screen.getByRole("button", { name: "Collapse market rail" }).click());
+  expect(onCollapseDesktop).toHaveBeenCalledOnce();
+});

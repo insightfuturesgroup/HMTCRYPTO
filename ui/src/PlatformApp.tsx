@@ -24,6 +24,8 @@ import {
   LogOut,
   Menu,
   MoreVertical,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Pencil,
   Play,
@@ -928,12 +930,16 @@ function StatusBadge({
 
 export function CryptoMarketRail({
   csrf,
+  desktopCollapsed = false,
   open,
+  onCollapseDesktop,
   onClose,
   onTrade,
 }: {
   readonly csrf: string;
+  readonly desktopCollapsed?: boolean;
   readonly open: boolean;
+  readonly onCollapseDesktop?: () => void;
   readonly onClose: () => void;
   readonly onTrade: (product: Product, side: "buy" | "sell") => void;
 }) {
@@ -1082,20 +1088,35 @@ export function CryptoMarketRail({
   }
 
   return (
-    <aside className={`market-rail ${open ? "is-open" : ""}`}>
+    <aside
+      className={`market-rail ${open ? "is-open" : ""} ${desktopCollapsed ? "is-desktop-collapsed" : ""}`}
+    >
       <div className="market-rail__mobile-heading">
         <strong>Crypto watchlist</strong>
         <button aria-label="Close watchlist" onClick={onClose} type="button">
           <X size={20} />
         </button>
       </div>
-      <p
-        className={`market-rail__stream-status ${streamConnected ? "is-live" : "is-disconnected"}`}
-        role="status"
-      >
-        <span aria-hidden="true" />
-        {streamConnected ? "Live" : "Disconnected"}
-      </p>
+      <div className="market-rail__desktop-toolbar">
+        <p
+          className={`market-rail__stream-status ${streamConnected ? "is-live" : "is-disconnected"}`}
+          role="status"
+        >
+          <span aria-hidden="true" />
+          {streamConnected ? "Live" : "Disconnected"}
+        </p>
+        {onCollapseDesktop ? (
+          <button
+            aria-label="Collapse market rail"
+            className="market-rail__collapse"
+            onClick={onCollapseDesktop}
+            title="Collapse market rail"
+            type="button"
+          >
+            <PanelLeftClose size={18} />
+          </button>
+        ) : null}
+      </div>
       <div className="market-rail__indices">
         {featured.map((product) => (
           <div key={product.productId}>
@@ -5396,6 +5417,23 @@ function Shell({
   const navigate = useNavigate();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const [marketRailCollapsed, setMarketRailCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("hmt-market-rail-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "hmt-market-rail-collapsed",
+        marketRailCollapsed ? "true" : "false",
+      );
+    } catch {
+      // A blocked localStorage must not affect navigation or trading controls.
+    }
+  }, [marketRailCollapsed]);
   const closeDesktopMenus = () => {
     document
       .querySelectorAll<HTMLDetailsElement>(".hmt-nav-dropdown[open]")
@@ -5530,6 +5568,8 @@ function Shell({
         <button aria-label="Close watchlist" className={`market-rail-backdrop ${watchlistOpen ? "is-open" : ""}`} onClick={() => setWatchlistOpen(false)} type="button" />
         <CryptoMarketRail
           csrf={csrf}
+          desktopCollapsed={marketRailCollapsed}
+          onCollapseDesktop={() => setMarketRailCollapsed(true)}
           onClose={() => setWatchlistOpen(false)}
           onTrade={(product, side) => {
             navigate(`/orders?productId=${product.productId}&side=${side}`);
@@ -5537,6 +5577,16 @@ function Shell({
           }}
           open={watchlistOpen}
         />
+        <button
+          aria-label="Expand market rail"
+          className={`market-rail-launcher ${marketRailCollapsed ? "is-visible" : ""}`}
+          onClick={() => setMarketRailCollapsed(false)}
+          title="Expand market rail"
+          type="button"
+        >
+          <PanelLeftOpen size={18} />
+          <span>Market</span>
+        </button>
         <main className="hmt-main">
           {session.readOnlyMode ? (
             <div className="mx-6 mt-5 rounded border border-blue-300 bg-blue-50 px-4 py-3 font-semibold text-blue-900">
