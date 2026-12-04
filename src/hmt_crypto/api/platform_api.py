@@ -2969,7 +2969,13 @@ def install_platform_routes(
 
     @app.put("/api/v1/infrastructure/ec2/schedule")
     async def update_ec2_schedule(body: Ec2ScheduleBody, request: Request) -> dict[str, object]:
-        actor = await admin(request, mutation=True)
+        # Schedule maintenance is an authenticated admin operation, but unlike an
+        # immediate instance stop it is not a destructive action that needs the
+        # separate 15-minute reauthentication window.  Keep the mutation's
+        # same-origin/CSRF protection explicitly while allowing an established
+        # admin session to maintain the daily schedule.
+        require_csrf(request)
+        actor = await admin(request)
         if body.start_time >= body.stop_time:
             raise HTTPException(status_code=400, detail="invalid_schedule_window")
         try:
