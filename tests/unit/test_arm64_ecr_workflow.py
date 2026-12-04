@@ -59,7 +59,8 @@ def test_workflow_builds_arm64_and_emits_digest_only_references() -> None:
 def test_server_deploy_migrates_before_replacement_and_preserves_runtime_state() -> None:
     source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
     assert "hmt_crypto.persistence.release_revision" in source
-    assert '--network host \\\n  --env-file "$config/migration.env"' in source
+    assert "--network host \\" in source
+    assert '--env-file "$config/migration.env"' in source
     assert "alembic current" not in source
     assert '--entrypoint alembic "$api_image" upgrade head' in source
     assert source.index("upgrade head") < source.index('mv -f "$manifest_tmp" "$manifest"')
@@ -71,6 +72,23 @@ def test_server_deploy_migrates_before_replacement_and_preserves_runtime_state()
     assert "up -d --no-deps --no-build redis" not in source
     assert "up -d --no-deps --no-build ui caddy" not in source
     assert "tools/ec2_release_preflight.py" in source
+
+
+def test_server_deploy_skips_owner_connection_only_for_equal_valid_heads() -> None:
+    source = (ROOT / "ops/aws/80_deploy_ecr_release.sh").read_text()
+    assert "deployed_api_image=$(awk -F=" in source
+    assert '[[ "$deployed_api_image" =~ $image_pattern ]]' in source
+    assert '"$deployed_api_image" heads' in source
+    equal_head = (
+        '[[ "$deployed_image_head" =~ ^[a-z0-9_]+$ '
+        '\\\n  && "$deployed_image_head" == "$image_head" ]]'
+    )
+    assert equal_head in source
+    assert "migration head unchanged; owner database connection not required" in source
+    conditional = source.index(equal_head)
+    migration = source.index('--entrypoint alembic "$api_image" upgrade head')
+    assert conditional < migration
+    assert source.index("\nelse\n", conditional, migration) > conditional
 
 
 def test_compose_override_requires_immutable_image_values() -> None:

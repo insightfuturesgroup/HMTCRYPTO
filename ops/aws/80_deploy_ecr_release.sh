@@ -84,18 +84,36 @@ done
 image_head=$(docker run --rm --entrypoint alembic "$api_image" heads 2>/dev/null \
   | awk 'NR==1 {print $1}')
 [[ "$image_head" =~ ^[a-z0-9_]+$ ]] || { echo 'STOP: image migration head unavailable'; exit 1; }
-docker run --rm \
-  --network host \
-  --env-file "$config/migration.env" \
-  -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
-  --entrypoint alembic "$api_image" upgrade head >/dev/null 2>&1 \
-  || { echo 'STOP: forward migration failed; existing release remains active'; exit 1; }
-docker run --rm \
-  --network host \
-  --env-file "$config/migration.env" \
-  -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
-  --entrypoint python "$api_image" \
-  -m hmt_crypto.persistence.release_revision --expected "$image_head"
+migration_status='forward migration completed and database revision matches image head'
+deployed_api_image=''
+deployed_image_head=''
+if [[ -f "$manifest" ]]; then
+  deployed_api_image=$(awk -F= '$1 == "HMT_API_IMAGE" {sub(/^[^=]*=/, ""); print; exit}' \
+    "$manifest")
+  if [[ "$deployed_api_image" =~ $image_pattern ]]; then
+    deployed_image_head=$(docker run --rm --entrypoint alembic \
+      "$deployed_api_image" heads 2>/dev/null | awk 'NR==1 {print $1}') || true
+  fi
+fi
+
+if [[ "$deployed_image_head" =~ ^[a-z0-9_]+$ \
+  && "$deployed_image_head" == "$image_head" ]]; then
+  migration_status='migration head unchanged; owner database connection not required'
+else
+  docker run --rm \
+    --network host \
+    --env-file "$config/migration.env" \
+    -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
+    --entrypoint alembic "$api_image" upgrade head >/dev/null 2>&1 \
+    || { echo 'STOP: forward migration failed; existing release remains active'; exit 1; }
+  docker run --rm \
+    --network host \
+    --env-file "$config/migration.env" \
+    -v /etc/hmt/container-ca/supabase-prod-ca.crt:/run/secrets/supabase-prod-ca.crt:ro \
+    --entrypoint python "$api_image" \
+    -m hmt_crypto.persistence.release_revision --expected "$image_head"
+fi
+unset deployed_api_image deployed_image_head image_head
 
 if [[ -f "$manifest" ]]; then
   cp --preserve=mode,ownership,timestamps "$manifest" "$previous_manifest"
@@ -175,5 +193,5 @@ trap - ERR
 rm -f "$previous_manifest" "$previous_sha_file"
 completed=true
 echo "PASS: immutable digest release deployed; runtime mode preserved: $runtime_mode"
-echo 'PASS: forward migration completed and database revision matches image head'
+echo "PASS: $migration_status"
 echo 'PASS: API internal and public HTTPS liveness returned 200'
