@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -43,6 +43,7 @@ def endpoint(name, session, actor):
         admin=AsyncMock(return_value=actor),
         account_permission=AsyncMock(return_value="manage"),
         append_audit=AsyncMock(),
+        require_csrf=Mock(),
         _request_id=lambda request: "probe",
         _account_scope=lambda account: {
             "account_id": account.id,
@@ -65,6 +66,41 @@ def endpoint(name, session, actor):
         namespace,
     )
     return namespace[name]
+
+
+async def test_ec2_schedule_keeps_csrf_without_fresh_login_requirement():
+    actor = SimpleNamespace(profile_id=uuid4(), role="admin")
+    session = SimpleNamespace()
+    update = AsyncMock(
+        return_value=SimpleNamespace(
+            enabled=True,
+            start_time="09:00",
+            stop_time="20:00",
+            timezone="Asia/Kolkata",
+            instance_state="running",
+        )
+    )
+    function = endpoint("update_ec2_schedule", session, actor)
+    function.__globals__["infrastructure"] = SimpleNamespace(update=update)
+    body = SimpleNamespace(enabled=True, start_time="09:00", stop_time="20:00")
+    request = object()
+
+    result = await function(body, request)
+
+    function.__globals__["require_csrf"].assert_called_once_with(request)
+    function.__globals__["admin"].assert_awaited_once_with(request)
+    update.assert_awaited_once_with(
+        enabled=True,
+        start_time="09:00",
+        stop_time="20:00",
+    )
+    assert result == {
+        "enabled": True,
+        "startTime": "09:00",
+        "stopTime": "20:00",
+        "timezone": "Asia/Kolkata",
+        "instanceState": "running",
+    }
 
 
 async def test_archive_account_preserves_settings_mappings_and_links():
