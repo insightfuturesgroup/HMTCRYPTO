@@ -2514,7 +2514,7 @@ function AccountStatePage({
         {mode === "orders" ? (
           <>
             <section aria-label="Order status summary" className="hmt-order-summary">
-              <article><small>Waiting for worker</small><strong>{pendingOrderCount}</strong><span>Redis wake-up with 1s fallback</span></article>
+              <article><small>Waiting for worker</small><strong>{pendingOrderCount}</strong><span>Persistent Redis wake-up with 250ms fallback</span></article>
               <article><small>Confirming with Delta</small><strong className={confirmingOrderCount ? "hmt-negative" : ""}>{confirmingOrderCount}</strong><span>Never retry while acknowledgement is uncertain</span></article>
               <article><small>Accepted locally</small><strong className="hmt-positive">{acceptedOrderCount}</strong><span>Latest 100 submissions</span></article>
               <article><small>Open Delta orders</small><strong>{state?.openOrders.length ?? 0}</strong><span>{state?.fresh ? "Private reconciliation fresh" : "Reconciliation reconnecting"}</span></article>

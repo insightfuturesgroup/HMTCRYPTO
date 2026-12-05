@@ -27,7 +27,13 @@ from hmt_crypto.api.secret_store import AwsDeltaSecretStore
 from hmt_crypto.api.settings import ControlRuntimeSettings
 from hmt_crypto.config import DeltaEnvironment, DeltaRegion, ExecutionMode
 from hmt_crypto.exchange.delta.signer import DeltaSigner
-from hmt_crypto.fast_path import ACCOUNT_CHANNEL, ORDER_CHANNEL, publish_json, wait_for_message
+from hmt_crypto.fast_path import (
+    ACCOUNT_CHANNEL,
+    ORDER_CHANNEL,
+    RedisWakeSubscriber,
+    publish_json,
+    wait_for_message,
+)
 from hmt_crypto.live_qualification_policy import LIVE_RECONCILIATION_EVIDENCE_INTERVAL_SECONDS
 from hmt_crypto.logging import get_logger
 from hmt_crypto.persistence.db import Database
@@ -504,126 +510,141 @@ async def _run_immediate_execution_loop(
     stop: asyncio.Event,
 ) -> None:
     """Dispatch durable order commands independently of reconciliation latency."""
-    while not stop.is_set():
-        try:
-            async with database.transaction() as session:
-                pending_accounts = (
-                    select(LiveOrderSubmission.account_id)
-                    .where(
-                        LiveOrderSubmission.status == "PENDING",
-                        LiveOrderSubmission.intent_id.in_(
-                            select(LiveOrderIntent.id).where(LiveOrderIntent.hidden_at.is_(None))
-                        ),
-                    )
-                    .union(
+    wake_subscriber = RedisWakeSubscriber(ORDER_CHANNEL)
+    try:
+        while not stop.is_set():
+            try:
+                async with database.transaction() as session:
+                    pending_accounts = (
                         select(LiveOrderSubmission.account_id)
-                        .join(LiveOrderIntent, LiveOrderIntent.id == LiveOrderSubmission.intent_id)
                         .where(
-                            LiveOrderSubmission.status == "UNCERTAIN",
-                            LiveOrderIntent.hidden_at.is_(None),
-                            LiveOrderSubmission.updated_at
-                            >= datetime.now(UTC) - timedelta(seconds=4),
-                        ),
-                        select(LiveOrderAction.account_id).where(
-                            LiveOrderAction.status == "PENDING"
-                        ),
-                        select(TradingViewSignal.account_id).where(
-                            TradingViewSignal.status == "received"
-                        ),
-                    )
-                )
-                candidate_accounts = set(await session.scalars(pending_accounts))
-            for account_id in candidate_accounts:
-                claim = await _claim(database, process, account_id)
-                if claim is None:
-                    continue
-                tradingview = await admit_one_tradingview_signal(
-                    database,
-                    account_id=claim.account_id,
-                    owner_id=process.owner_id,
-                )
-                if tradingview.kind not in {"IDLE", "DEFERRED"}:
-                    logger.info(
-                        "immediate_tradingview_signal",
-                        account_id=str(account_id),
-                        outcome=tradingview.kind,
-                        signal_id=(
-                            None if tradingview.signal_id is None else str(tradingview.signal_id)
-                        ),
-                    )
-                api_key, api_secret = await secrets.read(claim.secret_arn)
-                try:
-                    action = await _execute_qualified_live_action(
-                        database,
-                        process,
-                        claim,
-                        execution,
-                        api_key=api_key,
-                        api_secret=api_secret,
-                    )
-                    if action.kind not in {"IDLE", "DISABLED"}:
-                        logger.info(
-                            "immediate_live_order_action",
-                            account_id=str(account_id),
-                            outcome=action.kind,
+                            LiveOrderSubmission.status == "PENDING",
+                            LiveOrderSubmission.intent_id.in_(
+                                select(LiveOrderIntent.id).where(
+                                    LiveOrderIntent.hidden_at.is_(None)
+                                )
+                            ),
                         )
-                    result = await _execute_qualified_live_submission(
-                        database,
-                        process,
-                        claim,
-                        execution,
-                        api_key=api_key,
-                        api_secret=api_secret,
-                    )
-                    if result.kind not in {"IDLE", "DISABLED"}:
-                        logger.info(
-                            "immediate_live_submission",
-                            account_id=str(account_id),
-                            outcome=result.kind,
+                        .union(
+                            select(LiveOrderSubmission.account_id)
+                            .join(
+                                LiveOrderIntent,
+                                LiveOrderIntent.id == LiveOrderSubmission.intent_id,
+                            )
+                            .where(
+                                LiveOrderSubmission.status == "UNCERTAIN",
+                                LiveOrderIntent.hidden_at.is_(None),
+                                LiveOrderSubmission.updated_at
+                                >= datetime.now(UTC) - timedelta(seconds=4),
+                            ),
+                            select(LiveOrderAction.account_id).where(
+                                LiveOrderAction.status == "PENDING"
+                            ),
+                            select(TradingViewSignal.account_id).where(
+                                TradingViewSignal.status == "received"
+                            ),
                         )
-                    recovery = LiveRecoveryResult("IDLE", None)
-                    if result.kind in {"UNCERTAIN", "IDLE", "DISABLED"}:
-                        recovery = await _recover_live_submission(
+                    )
+                    candidate_accounts = set(await session.scalars(pending_accounts))
+                for account_id in candidate_accounts:
+                    claim = await _claim(database, process, account_id)
+                    if claim is None:
+                        continue
+                    tradingview = await admit_one_tradingview_signal(
+                        database,
+                        account_id=claim.account_id,
+                        owner_id=process.owner_id,
+                    )
+                    if tradingview.kind not in {"IDLE", "DEFERRED"}:
+                        logger.info(
+                            "immediate_tradingview_signal",
+                            account_id=str(account_id),
+                            outcome=tradingview.kind,
+                            signal_id=(
+                                None
+                                if tradingview.signal_id is None
+                                else str(tradingview.signal_id)
+                            ),
+                        )
+                    api_key, api_secret = await secrets.read(claim.secret_arn)
+                    try:
+                        action = await _execute_qualified_live_action(
                             database,
                             process,
                             claim,
+                            execution,
                             api_key=api_key,
                             api_secret=api_secret,
                         )
-                        if recovery.kind != "IDLE":
+                        if action.kind not in {"IDLE", "DISABLED"}:
                             logger.info(
-                                "immediate_live_recovery",
+                                "immediate_live_order_action",
                                 account_id=str(account_id),
-                                outcome=recovery.kind,
-                                submission_id=(
-                                    None
-                                    if recovery.submission_id is None
-                                    else str(recovery.submission_id)
-                                ),
+                                outcome=action.kind,
                             )
-                    if (
-                        action.kind not in {"IDLE", "DISABLED"}
-                        or result.kind not in {"IDLE", "DISABLED"}
-                        or recovery.kind != "IDLE"
-                        or tradingview.kind not in {"IDLE", "DEFERRED"}
-                    ):
-                        await publish_json(
-                            ACCOUNT_CHANNEL,
-                            {"accountId": str(account_id), "reason": "order_state_changed"},
+                        result = await _execute_qualified_live_submission(
+                            database,
+                            process,
+                            claim,
+                            execution,
+                            api_key=api_key,
+                            api_secret=api_secret,
                         )
-                finally:
-                    api_key = ""
-                    api_secret = ""
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            logger.error("immediate_execution_cycle_failed", error_type=type(error).__name__)
-        try:
-            await wait_for_message(ORDER_CHANNEL, 1.0)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            await asyncio.sleep(1.0)
+                        if result.kind not in {"IDLE", "DISABLED"}:
+                            logger.info(
+                                "immediate_live_submission",
+                                account_id=str(account_id),
+                                outcome=result.kind,
+                            )
+                        recovery = LiveRecoveryResult("IDLE", None)
+                        if result.kind in {"UNCERTAIN", "IDLE", "DISABLED"}:
+                            recovery = await _recover_live_submission(
+                                database,
+                                process,
+                                claim,
+                                api_key=api_key,
+                                api_secret=api_secret,
+                            )
+                            if recovery.kind != "IDLE":
+                                logger.info(
+                                    "immediate_live_recovery",
+                                    account_id=str(account_id),
+                                    outcome=recovery.kind,
+                                    submission_id=(
+                                        None
+                                        if recovery.submission_id is None
+                                        else str(recovery.submission_id)
+                                    ),
+                                )
+                        if (
+                            action.kind not in {"IDLE", "DISABLED"}
+                            or result.kind not in {"IDLE", "DISABLED"}
+                            or recovery.kind != "IDLE"
+                            or tradingview.kind not in {"IDLE", "DEFERRED"}
+                        ):
+                            await publish_json(
+                                ACCOUNT_CHANNEL,
+                                {
+                                    "accountId": str(account_id),
+                                    "reason": "order_state_changed",
+                                },
+                            )
+                    finally:
+                        api_key = ""
+                        api_secret = ""
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.error("immediate_execution_cycle_failed", error_type=type(error).__name__)
+            try:
+                await wake_subscriber.wait(0.25)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await wake_subscriber.aclose()
+                await asyncio.sleep(0.25)
+    finally:
+        await wake_subscriber.aclose()
 
 
 async def run_private_worker(

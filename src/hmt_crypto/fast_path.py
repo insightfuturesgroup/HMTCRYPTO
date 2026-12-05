@@ -68,3 +68,49 @@ async def wait_for_message(channel: str, wait_seconds: float) -> bool:
     finally:
         await pubsub.aclose()
         await client.aclose()
+
+
+class RedisWakeSubscriber:
+    """Long-lived best-effort wake subscriber; durable polling remains authoritative."""
+
+    def __init__(self, channel: str) -> None:
+        self._channel = channel
+        self._client: Any | None = None
+        self._pubsub: Any | None = None
+
+    async def start(self) -> None:
+        if self._pubsub is not None:
+            return
+        client = redis_client(subscription=True)
+        pubsub = client.pubsub()
+        try:
+            await pubsub.subscribe(self._channel)
+        except BaseException:
+            await pubsub.aclose()
+            await client.aclose()
+            raise
+        self._client = client
+        self._pubsub = pubsub
+
+    async def wait(self, wait_seconds: float) -> bool:
+        await self.start()
+        assert self._pubsub is not None
+        deadline = asyncio.get_running_loop().time() + wait_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            remaining = deadline - asyncio.get_running_loop().time()
+            message = await self._pubsub.get_message(
+                ignore_subscribe_messages=True,
+                timeout=min(remaining, 1.0),
+            )
+            if message is not None:
+                return True
+        return False
+
+    async def aclose(self) -> None:
+        pubsub, client = self._pubsub, self._client
+        self._pubsub = None
+        self._client = None
+        if pubsub is not None:
+            await pubsub.aclose()
+        if client is not None:
+            await client.aclose()
