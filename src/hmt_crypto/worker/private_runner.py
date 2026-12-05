@@ -500,6 +500,149 @@ async def _publish_private_stream_update(account_id: UUID, update: dict[str, obj
         await publish_json(ORDER_CHANNEL, {"accountId": str(account_id)})
 
 
+def _wake_age_ms(wake: dict[str, Any] | None) -> float | None:
+    if wake is None or not isinstance(wake.get("publishedAt"), str):
+        return None
+    try:
+        published_at = datetime.fromisoformat(wake["publishedAt"].replace("Z", "+00:00"))
+        if published_at.tzinfo is None:
+            return None
+        return round(max(0.0, (datetime.now(UTC) - published_at).total_seconds() * 1000), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+async def _process_immediate_account(
+    database: Database,
+    process: PrivateWorkerSettings,
+    execution: LiveExecutionSettings,
+    secrets: AwsDeltaSecretStore,
+    logger: Any,
+    account_id: UUID,
+    *,
+    wake: dict[str, Any] | None = None,
+) -> None:
+    cycle_started = time.perf_counter()
+    claim_started = time.perf_counter()
+    claim = await _claim(database, process, account_id)
+    claim_ms = round((time.perf_counter() - claim_started) * 1000, 2)
+    wake_to_claim_ms = _wake_age_ms(wake)
+    if claim is None:
+        logger.info(
+            "immediate_dispatch_claim",
+            account_id=str(account_id),
+            source="redis_wake" if wake is not None else "durable_scan",
+            outcome="not_claimed",
+            claim_ms=claim_ms,
+            wake_to_claim_ms=wake_to_claim_ms,
+        )
+        return
+
+    admission_started = time.perf_counter()
+    tradingview = await admit_one_tradingview_signal(
+        database,
+        account_id=claim.account_id,
+        owner_id=process.owner_id,
+    )
+    tradingview_admission_ms = round((time.perf_counter() - admission_started) * 1000, 2)
+    if tradingview.kind not in {"IDLE", "DEFERRED"}:
+        logger.info(
+            "immediate_tradingview_signal",
+            account_id=str(account_id),
+            outcome=tradingview.kind,
+            signal_id=(None if tradingview.signal_id is None else str(tradingview.signal_id)),
+        )
+
+    secret_started = time.perf_counter()
+    api_key, api_secret = await secrets.read(claim.secret_arn)
+    secret_read_ms = round((time.perf_counter() - secret_started) * 1000, 2)
+    try:
+        action_started = time.perf_counter()
+        action = await _execute_qualified_live_action(
+            database,
+            process,
+            claim,
+            execution,
+            api_key=api_key,
+            api_secret=api_secret,
+        )
+        action_ms = round((time.perf_counter() - action_started) * 1000, 2)
+        if action.kind not in {"IDLE", "DISABLED"}:
+            logger.info(
+                "immediate_live_order_action",
+                account_id=str(account_id),
+                outcome=action.kind,
+            )
+
+        submission_started = time.perf_counter()
+        result = await _execute_qualified_live_submission(
+            database,
+            process,
+            claim,
+            execution,
+            api_key=api_key,
+            api_secret=api_secret,
+        )
+        submission_pipeline_ms = round((time.perf_counter() - submission_started) * 1000, 2)
+        if result.kind not in {"IDLE", "DISABLED"}:
+            logger.info(
+                "immediate_live_submission",
+                account_id=str(account_id),
+                outcome=result.kind,
+            )
+
+        recovery = LiveRecoveryResult("IDLE", None)
+        recovery_ms = 0.0
+        if result.kind in {"UNCERTAIN", "IDLE", "DISABLED"}:
+            recovery_started = time.perf_counter()
+            recovery = await _recover_live_submission(
+                database,
+                process,
+                claim,
+                api_key=api_key,
+                api_secret=api_secret,
+            )
+            recovery_ms = round((time.perf_counter() - recovery_started) * 1000, 2)
+            if recovery.kind != "IDLE":
+                logger.info(
+                    "immediate_live_recovery",
+                    account_id=str(account_id),
+                    outcome=recovery.kind,
+                    submission_id=(
+                        None if recovery.submission_id is None else str(recovery.submission_id)
+                    ),
+                )
+        if (
+            action.kind not in {"IDLE", "DISABLED"}
+            or result.kind not in {"IDLE", "DISABLED"}
+            or recovery.kind != "IDLE"
+            or tradingview.kind not in {"IDLE", "DEFERRED"}
+        ):
+            await publish_json(
+                ACCOUNT_CHANNEL,
+                {"accountId": str(account_id), "reason": "order_state_changed"},
+            )
+        logger.info(
+            "immediate_dispatch_timing",
+            account_id=str(account_id),
+            source="redis_wake" if wake is not None else "durable_scan",
+            outcome=result.kind,
+            submission_id=None if result.submission_id is None else str(result.submission_id),
+            wake_to_claim_ms=wake_to_claim_ms,
+            claim_ms=claim_ms,
+            tradingview_admission_ms=tradingview_admission_ms,
+            secret_read_ms=secret_read_ms,
+            action_pipeline_ms=action_ms,
+            submission_pipeline_ms=submission_pipeline_ms,
+            delta_request_ms=result.venue_request_ms,
+            recovery_ms=recovery_ms,
+            total_ms=round((time.perf_counter() - cycle_started) * 1000, 2),
+        )
+    finally:
+        api_key = ""
+        api_secret = ""
+
+
 async def _run_immediate_execution_loop(
     database: Database,
     process: PrivateWorkerSettings,
@@ -511,9 +654,27 @@ async def _run_immediate_execution_loop(
 ) -> None:
     """Dispatch durable order commands independently of reconciliation latency."""
     wake_subscriber = RedisWakeSubscriber(ORDER_CHANNEL)
+    priority_wake: dict[str, Any] | None = None
     try:
         while not stop.is_set():
             try:
+                prioritized_account: UUID | None = None
+                if priority_wake is not None:
+                    try:
+                        prioritized_account = UUID(str(priority_wake.get("accountId", "")))
+                    except (TypeError, ValueError):
+                        priority_wake = None
+                    if prioritized_account is not None:
+                        await _process_immediate_account(
+                            database,
+                            process,
+                            execution,
+                            secrets,
+                            logger,
+                            prioritized_account,
+                            wake=priority_wake,
+                        )
+                    priority_wake = None
                 async with database.transaction() as session:
                     pending_accounts = (
                         select(LiveOrderSubmission.account_id)
@@ -546,98 +707,16 @@ async def _run_immediate_execution_loop(
                         )
                     )
                     candidate_accounts = set(await session.scalars(pending_accounts))
-                for account_id in candidate_accounts:
-                    claim = await _claim(database, process, account_id)
-                    if claim is None:
-                        continue
-                    tradingview = await admit_one_tradingview_signal(
-                        database,
-                        account_id=claim.account_id,
-                        owner_id=process.owner_id,
+                for account_id in candidate_accounts - {prioritized_account}:
+                    await _process_immediate_account(
+                        database, process, execution, secrets, logger, account_id
                     )
-                    if tradingview.kind not in {"IDLE", "DEFERRED"}:
-                        logger.info(
-                            "immediate_tradingview_signal",
-                            account_id=str(account_id),
-                            outcome=tradingview.kind,
-                            signal_id=(
-                                None
-                                if tradingview.signal_id is None
-                                else str(tradingview.signal_id)
-                            ),
-                        )
-                    api_key, api_secret = await secrets.read(claim.secret_arn)
-                    try:
-                        action = await _execute_qualified_live_action(
-                            database,
-                            process,
-                            claim,
-                            execution,
-                            api_key=api_key,
-                            api_secret=api_secret,
-                        )
-                        if action.kind not in {"IDLE", "DISABLED"}:
-                            logger.info(
-                                "immediate_live_order_action",
-                                account_id=str(account_id),
-                                outcome=action.kind,
-                            )
-                        result = await _execute_qualified_live_submission(
-                            database,
-                            process,
-                            claim,
-                            execution,
-                            api_key=api_key,
-                            api_secret=api_secret,
-                        )
-                        if result.kind not in {"IDLE", "DISABLED"}:
-                            logger.info(
-                                "immediate_live_submission",
-                                account_id=str(account_id),
-                                outcome=result.kind,
-                            )
-                        recovery = LiveRecoveryResult("IDLE", None)
-                        if result.kind in {"UNCERTAIN", "IDLE", "DISABLED"}:
-                            recovery = await _recover_live_submission(
-                                database,
-                                process,
-                                claim,
-                                api_key=api_key,
-                                api_secret=api_secret,
-                            )
-                            if recovery.kind != "IDLE":
-                                logger.info(
-                                    "immediate_live_recovery",
-                                    account_id=str(account_id),
-                                    outcome=recovery.kind,
-                                    submission_id=(
-                                        None
-                                        if recovery.submission_id is None
-                                        else str(recovery.submission_id)
-                                    ),
-                                )
-                        if (
-                            action.kind not in {"IDLE", "DISABLED"}
-                            or result.kind not in {"IDLE", "DISABLED"}
-                            or recovery.kind != "IDLE"
-                            or tradingview.kind not in {"IDLE", "DEFERRED"}
-                        ):
-                            await publish_json(
-                                ACCOUNT_CHANNEL,
-                                {
-                                    "accountId": str(account_id),
-                                    "reason": "order_state_changed",
-                                },
-                            )
-                    finally:
-                        api_key = ""
-                        api_secret = ""
             except asyncio.CancelledError:
                 raise
             except Exception as error:
                 logger.error("immediate_execution_cycle_failed", error_type=type(error).__name__)
             try:
-                await wake_subscriber.wait(0.25)
+                priority_wake = await wake_subscriber.wait(0.25)
             except asyncio.CancelledError:
                 raise
             except Exception:

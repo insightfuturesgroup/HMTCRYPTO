@@ -92,7 +92,7 @@ class RedisWakeSubscriber:
         self._client = client
         self._pubsub = pubsub
 
-    async def wait(self, wait_seconds: float) -> bool:
+    async def wait(self, wait_seconds: float) -> dict[str, Any] | None:
         await self.start()
         assert self._pubsub is not None
         deadline = asyncio.get_running_loop().time() + wait_seconds
@@ -103,8 +103,12 @@ class RedisWakeSubscriber:
                 timeout=min(remaining, 1.0),
             )
             if message is not None:
-                return True
-        return False
+                try:
+                    value = json.loads(message.get("data", "{}"))
+                except (TypeError, ValueError):
+                    return {}
+                return value if isinstance(value, dict) else {}
+        return None
 
     async def aclose(self) -> None:
         pubsub, client = self._pubsub, self._client

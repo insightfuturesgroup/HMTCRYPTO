@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -37,7 +38,13 @@ class _FakeClient:
 
 @pytest.mark.asyncio
 async def test_wake_subscriber_reuses_one_subscription(monkeypatch: pytest.MonkeyPatch) -> None:
-    pubsub = _FakePubSub([{"type": "message"}, {"type": "message"}])
+    wake = {"accountId": "10000000-0000-4000-8000-000000000001"}
+    pubsub = _FakePubSub(
+        [
+            {"type": "message", "data": json.dumps(wake)},
+            {"type": "message", "data": json.dumps(wake)},
+        ]
+    )
     client = _FakeClient(pubsub)
     clients: list[_FakeClient] = []
 
@@ -49,8 +56,8 @@ async def test_wake_subscriber_reuses_one_subscription(monkeypatch: pytest.Monke
     monkeypatch.setattr(fast_path, "redis_client", fake_redis_client)
     subscriber = fast_path.RedisWakeSubscriber(fast_path.ORDER_CHANNEL)
 
-    assert await subscriber.wait(0.25) is True
-    assert await subscriber.wait(0.25) is True
+    assert await subscriber.wait(0.25) == wake
+    assert await subscriber.wait(0.25) == wake
     assert clients == [client]
     assert pubsub.subscribe_calls == [fast_path.ORDER_CHANNEL]
 

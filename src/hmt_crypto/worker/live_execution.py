@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Self
 from uuid import UUID
@@ -61,6 +62,7 @@ class LiveExecutionSettings(BaseSettings):
 class LiveExecutionResult:
     kind: str
     submission_id: UUID | None
+    venue_request_ms: float | None = None
 
 
 async def execute_one_live_submission(
@@ -106,8 +108,10 @@ async def execute_one_live_submission(
         sending_evidence_sha256=sending.sending_evidence_sha256,
         expires_at=sending.permit_expires_at,
     )
+    venue_request_started = time.perf_counter()
     try:
         response = await adapter.send_once(sending.prepared, permit)
+        venue_request_ms = round((time.perf_counter() - venue_request_started) * 1000, 2)
         outcome = classify_live_order_response(
             prepared=sending.prepared,
             status_code=response.status_code,
@@ -115,10 +119,11 @@ async def execute_one_live_submission(
             external_user_id=external_user_id,
         )
     except Exception:
+        venue_request_ms = round((time.perf_counter() - venue_request_started) * 1000, 2)
         outcome = LiveOrderResponseOutcome("UNCERTAIN", None)
 
     await record_live_submission_outcome(database, claim, outcome)
-    return LiveExecutionResult(outcome.kind, claim.submission_id)
+    return LiveExecutionResult(outcome.kind, claim.submission_id, venue_request_ms)
 
 
 __all__ = ["LiveExecutionResult", "LiveExecutionSettings", "execute_one_live_submission"]

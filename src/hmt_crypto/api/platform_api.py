@@ -4049,7 +4049,11 @@ def install_platform_routes(
         try:
             await publish_json(
                 ORDER_CHANNEL,
-                {"accountId": str(preview.account_id), "intentId": str(intent_id)},
+                {
+                    "accountId": str(preview.account_id),
+                    "intentId": str(intent_id),
+                    "publishedAt": _utc(datetime.now(UTC)),
+                },
             )
         except Exception:
             _LOGGER.warning("order_wakeup_publish_failed", account_id=str(preview.account_id))
