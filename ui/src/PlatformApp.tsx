@@ -3326,7 +3326,7 @@ export function TradingViewPage({
             </div>
             <div className="tv-card__actions">
               <button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button>
-              <button disabled={user.role === "viewer"} onClick={() => void rotateDynamicWebhook(configuration)} title="Generate a replacement key and show it once" type="button"><RefreshCw size={17} /></button>
+              <button disabled={user.role === "viewer"} onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button>
               <button disabled={user.role === "viewer"} onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button>
             </div>
           </div>
