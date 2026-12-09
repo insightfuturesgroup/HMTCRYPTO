@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import and_, desc, func, literal, or_, select
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.exc import IntegrityError
@@ -442,14 +442,94 @@ class TradingViewStrategyStateBody(_Body):
 
 class TradingViewSignalBody(_Body):
     webhook_key: str | None = Field(default=None, min_length=32, max_length=128)
-    signal_id: str = Field(min_length=1, max_length=128)
+    signal_id: str | None = Field(default=None, min_length=1, max_length=128)
     symbol: str | None = Field(default=None, min_length=1, max_length=128)
     side: Literal["buy", "sell"] | None = None
     action: Literal["buy", "sell", "exit_long", "exit_short"] | None = None
     contracts: int = Field(default=1, gt=0, lt=2**31)
     atr: str | None = Field(default=None, max_length=64)
-    timestamp: int | str
+    timestamp: int | str | None = None
     limit_price: str | None = Field(default=None, max_length=64)
+    # Metadata emitted by TradingView strategies; execution remains determined by
+    # the configured webhook, symbol mapping, and Delta account safety controls.
+    event: Literal["SIGNAL"] | None = None
+    strategy: str | None = Field(default=None, max_length=128)
+    reason: str | None = Field(default=None, max_length=256)
+    exchange: str | None = Field(default=None, max_length=64)
+    timeframe: str | None = Field(default=None, max_length=32)
+    bar_time_ms: int | None = Field(default=None, ge=0)
+    alert_time_ms: int | None = Field(default=None, ge=0)
+    price: str | None = Field(default=None, max_length=64)
+    adx_prev: str | None = Field(default=None, max_length=64)
+    adx: str | None = Field(default=None, max_length=64)
+    ema21: str | None = Field(default=None, max_length=64)
+    dist_ema21_atr: str | None = Field(default=None, max_length=64)
+    volume: str | None = Field(default=None, max_length=64)
+    vol_avg_5d: str | None = Field(default=None, max_length=64)
+    di_plus: str | None = Field(default=None, max_length=64)
+    di_minus: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_strategy_payload(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        event = data.get("event")
+        if event is not None:
+            if not isinstance(event, str) or event.strip().upper() != "SIGNAL":
+                raise ValueError("unsupported_tradingview_event")
+            data["event"] = "SIGNAL"
+
+        trade_type = data.pop("trade_type", None)
+        if trade_type is not None:
+            if not isinstance(trade_type, str):
+                raise ValueError("invalid_tradingview_trade_type")
+            normalized_trade_type = trade_type.strip().lower()
+            if normalized_trade_type not in {"buy", "sell"}:
+                raise ValueError("unsupported_tradingview_trade_type")
+            if data.get("action") is not None or data.get("side") is not None:
+                raise ValueError("conflicting_tradingview_direction")
+            data["action"] = normalized_trade_type
+
+        timestamp = data.get("timestamp")
+        alert_time_ms = data.get("alert_time_ms")
+        if timestamp is None and alert_time_ms is not None:
+            if isinstance(alert_time_ms, bool) or not isinstance(alert_time_ms, int):
+                raise ValueError("invalid_tradingview_alert_time")
+            data["timestamp"] = alert_time_ms // 1000
+        if data.get("timestamp") is None:
+            raise ValueError("tradingview_timestamp_required")
+        if data.get("signal_id") is None and data.get("bar_time_ms") is not None:
+            identity = {
+                "strategy": data.get("strategy", ""),
+                "symbol": data.get("symbol", ""),
+                "timeframe": data.get("timeframe", ""),
+                "bar_time_ms": data.get("bar_time_ms"),
+                "alert_time_ms": data.get("alert_time_ms"),
+                "direction": data.get("action", data.get("side", "")),
+            }
+            canonical = json.dumps(
+                identity, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+            )
+            data["signal_id"] = "tv_" + hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+        for field in (
+            "atr",
+            "price",
+            "adx_prev",
+            "adx",
+            "ema21",
+            "dist_ema21_atr",
+            "volume",
+            "vol_avg_5d",
+            "di_plus",
+            "di_minus",
+        ):
+            numeric = data.get(field)
+            if isinstance(numeric, (int, float)) and not isinstance(numeric, bool):
+                data[field] = str(numeric)
+        return data
 
 
 TradingViewWireBody = Annotated[TradingViewSignalBody | str, Body()]
@@ -5993,6 +6073,8 @@ def install_platform_routes(
         body = _normalize_tradingview_body(body)
         require_trading_writes_allowed()
         if len(key) < 32 or len(key) > 128 or re.fullmatch(r"[A-Za-z0-9_-]+", key) is None:
+            raise HTTPException(status_code=404, detail="webhook_not_found")
+        if body.webhook_key is not None and not hmac.compare_digest(body.webhook_key, key):
             raise HTTPException(status_code=404, detail="webhook_not_found")
         now = datetime.now(UTC)
         try:
