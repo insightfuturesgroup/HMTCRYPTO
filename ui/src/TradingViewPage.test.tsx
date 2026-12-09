@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TradingViewPage } from "./PlatformApp";
@@ -54,16 +54,11 @@ it("offers account creation and verification on the webhook page", async () => {
   expect(await screen.findByText(/Standard perpetual tickers route automatically/)).toBeInTheDocument();
   await actor.click(screen.getByRole("button", { name: "Add or manage Delta accounts" }));
   expect(await screen.findByRole("button", { name: "Add Live account" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByText("No recorded signals for this account.")).toBeInTheDocument());
-  expect(screen.getByText(/may be rejected before it is recorded/)).toBeInTheDocument();
+  expect(screen.queryByText("TradingView signal log")).not.toBeInTheDocument();
 });
-it("does not present a failed signal-log request as no signals", async () => {
-  const original = globalThis.fetch;
-  vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => path.includes("/strategies/signals")
-    ? Promise.resolve(Response.json({ detail: "forbidden" }, { status: 403 }))
-    : original(path, init)));
-  queryClient.setDefaultOptions({ queries: { retry: false } });
+it("loads signal history from Reports instead of the webhook settings page", async () => {
   render(<TradingViewPage user={user} csrf="fake-csrf" />);
-  expect(await screen.findByText("Signal log unavailable. Refresh to retry.")).toBeInTheDocument();
-  expect(screen.queryByText("No recorded signals for this account.")).not.toBeInTheDocument();
+  await screen.findByTitle("Edit webhook accounts");
+  expect(requests.some((request) => request.path.includes("/strategies/signals"))).toBe(false);
+  expect(screen.queryByText("TradingView signal log")).not.toBeInTheDocument();
 });

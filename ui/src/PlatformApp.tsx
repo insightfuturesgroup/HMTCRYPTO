@@ -3004,7 +3004,6 @@ export function TradingViewPage({
   const [configurations, setConfigurations] = useState<TradingViewConfigurationRow[]>([]);
   const [configurationAccountIds, setConfigurationAccountIds] = useState<string[]>([]);
   const [shownOnceKey, setShownOnceKey] = useState<string | null>(null);
-  const [signals, setSignals] = useState<TradingViewSignalRow[]>([]);
   const [shownOnceUrl, setShownOnceUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -3012,33 +3011,18 @@ export function TradingViewPage({
   const [busy, setBusy] = useState(false);
   const [editingConfigurationId, setEditingConfigurationId] = useState<string | null>(null);
   const [showAccounts, setShowAccounts] = useState(false);
-  const [signalsLoading, setSignalsLoading] = useState(false);
-  const [signalsError, setSignalsError] = useState(false);
   const load = useCallback((selected: string) => {
     if (!selected) {
       setStrategies([]);
-      setSignals([]);
       return;
     }
-    setSignalsLoading(true);
-    setSignalsError(false);
-    void Promise.all([
-      request<{ strategies: TradingViewStrategyRow[] }>(
-        `/api/v1/strategies?account_id=${encodeURIComponent(selected)}`,
-      ),
-      request<{ signals: TradingViewSignalRow[] }>(
-        `/api/v1/strategies/signals?account_id=${encodeURIComponent(selected)}`,
-      ),
-    ])
-      .then(([strategyRows, signalRows]) => {
-        setStrategies(strategyRows.strategies);
-        setSignals(signalRows.signals);
-      })
-      .catch(() => {
-        setSignalsError(true);
-        setNotice("TradingView configuration or logs could not be loaded. Refresh after signing in again.");
-      }).finally(() => setSignalsLoading(false));
-  }, []);
+    if (!libraryOnly) return;
+    void request<{ strategies: TradingViewStrategyRow[] }>(
+      `/api/v1/strategies?account_id=${encodeURIComponent(selected)}`,
+    )
+      .then((strategyRows) => setStrategies(strategyRows.strategies))
+      .catch(() => setNotice("TradingView strategies could not be loaded. Refresh after signing in again."));
+  }, [libraryOnly]);
   const loadConfigurations = useCallback(() => {
     void request<{ configurations: TradingViewConfigurationRow[] }>(
       "/api/v1/tradingview/configurations",
@@ -3063,7 +3047,7 @@ export function TradingViewPage({
     });
   }, [load, loadConfigurations]);
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !libraryOnly) return;
     const stream = new EventSource("/api/v1/accounts/stream", { withCredentials: true });
     const refresh = (event: MessageEvent<string>) => {
       try {
@@ -3075,7 +3059,7 @@ export function TradingViewPage({
     };
     stream.addEventListener("account", refresh as EventListener);
     return () => stream.close();
-  }, [accountId, load]);
+  }, [accountId, libraryOnly, load]);
   function resetEditor() {
     setEditingId(null);
     setShowCreate(false);
@@ -3322,41 +3306,6 @@ export function TradingViewPage({
       {notice ? <p className="tv-notice" role="status">{notice}</p> : null}
       {template ? <section className="tv-secret"><div><strong>Copy this JSON now</strong><code>{template}</code></div><button onClick={() => void navigator.clipboard.writeText(template)} type="button"><Copy size={17} />Copy JSON</button></section> : null}
       <div className="tv-cards">{configurations.map((configuration) => <article className="tv-card" key={configuration.id}><div className="tv-card__header"><div><span className="tv-card__key"><KeyRound size={18} /></span><strong>{configuration.name}</strong><span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span><p>{configuration.accountIds.length} mapped account{configuration.accountIds.length === 1 ? "" : "s"}</p></div><div className="tv-card__actions"><button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button><button onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button><button onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button></div></div><div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong></div></article>)}</div>
-      <section className="tv-signal-log" aria-labelledby="tv-signal-log-title">
-        <div className="tv-signal-log__header">
-          <div>
-            <h2 id="tv-signal-log-title">TradingView signal log</h2>
-            <p>Accepted and account-level rejected signals, with the reason shown for rejections.</p>
-          </div>
-          <div className="tv-signal-log__controls">
-            <label htmlFor="tv-signal-account">Account</label>
-            <select id="tv-signal-account" value={accountId} onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }}>
-              {accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}
-            </select>
-            <button className="hmt-secondary-button" disabled={!accountId || signalsLoading} onClick={() => load(accountId)} type="button">
-              <RefreshCw size={15} />{signalsLoading ? "Refreshing…" : "Refresh"}
-            </button>
-          </div>
-        </div>
-        <p className="tv-signal-log__help">Blocked or invalid webhooks (for example, an invalid key or malformed payload) may be rejected before they are recorded. Account-level routing rejections appear here with a reason. Check TradingView’s alert log for delivery status. Historical backtest fills do not send alerts.</p>
-        <div className="overflow-x-auto">
-          <table className="tv-signal-log__table">
-            <thead><tr><th>Received</th><th>Signal ID</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead>
-            <tbody>
-              {signals.slice(0, 50).map((signal) => (
-                <tr key={signal.id}>
-                  <td>{signal.receivedAt}</td><td><code>{signal.externalSignalId}</code></td><td>{signal.side.toUpperCase()}</td>
-                  <td><span className={`tv-signal-log__status tv-signal-log__status--${signal.status}`}>{signal.status}</span></td>
-                  <td className={signal.rejectionCode ? "tv-signal-log__reason" : ""}>{signal.rejectionCode ?? "—"}</td>
-                </tr>
-              ))}
-              {signalsLoading ? <tr><td className="empty-cell" colSpan={5}>Loading signals…</td></tr> : null}
-              {!signalsLoading && signalsError ? <tr><td className="empty-cell" colSpan={5}>Signal log unavailable. Refresh to retry.</td></tr> : null}
-              {!signalsLoading && !signalsError && signals.length === 0 ? <tr><td className="empty-cell" colSpan={5}>No recorded signals for this account.</td></tr> : null}
-            </tbody>
-          </table>
-        </div>
-      </section>
     </div>;
   }
   return (
@@ -3713,45 +3662,6 @@ export function TradingViewPage({
           </section>
         ) : null}
       </div>
-      {!libraryOnly ? <Panel title="TradingView signal log">
-        <div className="overflow-x-auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Received</th>
-                <th>Strategy</th>
-                <th>Signal</th>
-                <th>Side / Price</th>
-                <th>Status</th>
-                <th>Reason / Intent</th>
-              </tr>
-            </thead>
-            <tbody>
-              {signals.map((signal) => (
-                <tr key={signal.id}>
-                  <td>{signal.receivedAt}</td>
-                  <td>{signal.strategyName}</td>
-                  <td>{signal.externalSignalId}</td>
-                  <td>
-                    {signal.side} · {signal.limitPrice ?? "market"}
-                  </td>
-                  <td>{signal.status}</td>
-                  <td>
-                    {signal.rejectionCode ??
-                      signal.intentId ??
-                      "Awaiting worker"}
-                  </td>
-                </tr>
-              ))}
-              {signals.length === 0 ? (
-                <tr>
-                  <td colSpan={6}>No signals received.</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </Panel> : null}
       {!libraryOnly ? <section className="tv-payload">
         <strong>TradingView alert JSON</strong>
         <pre>{`{"signal_id":"{{strategy.order.id}}-{{timenow}}","side":"buy","timestamp":{{timenow}},"limit_price":null}`}</pre>
