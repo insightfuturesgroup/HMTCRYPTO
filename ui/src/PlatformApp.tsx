@@ -3322,7 +3322,41 @@ export function TradingViewPage({
       {notice ? <p className="tv-notice" role="status">{notice}</p> : null}
       {template ? <section className="tv-secret"><div><strong>Copy this JSON now</strong><code>{template}</code></div><button onClick={() => void navigator.clipboard.writeText(template)} type="button"><Copy size={17} />Copy JSON</button></section> : null}
       <div className="tv-cards">{configurations.map((configuration) => <article className="tv-card" key={configuration.id}><div className="tv-card__header"><div><span className="tv-card__key"><KeyRound size={18} /></span><strong>{configuration.name}</strong><span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span><p>{configuration.accountIds.length} mapped account{configuration.accountIds.length === 1 ? "" : "s"}</p></div><div className="tv-card__actions"><button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button><button onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button><button onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button></div></div><div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong></div></article>)}</div>
-      <section className="tv-signal-log"><h2>TradingView signal log</h2><label>Account for signal log<select value={accountId} onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }}>{accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}</select></label><button type="button" disabled={!accountId || signalsLoading} onClick={() => load(accountId)}>Refresh signals</button><p>Only recorded signals for the selected account appear here. A blocked or invalid webhook may be rejected before it is recorded. Check TradingView’s alert log for the delivery status. Historical backtest fills do not send new alerts.</p><div className="overflow-x-auto"><table><thead><tr><th>Received</th><th>Signal</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead><tbody>{signals.slice(0, 50).map((signal) => <tr key={signal.id}><td>{signal.receivedAt}</td><td>{signal.externalSignalId}</td><td>{signal.side}</td><td>{signal.status}</td><td>{signal.rejectionCode ?? "—"}</td></tr>)}{signalsLoading ? <tr><td colSpan={5}>Loading signals…</td></tr> : signalsError ? <tr><td colSpan={5}>Signal log unavailable. Refresh to retry.</td></tr> : signals.length === 0 ? <tr><td colSpan={5}>No recorded signals for this account.</td></tr> : null}</tbody></table></div></section>
+      <section className="tv-signal-log" aria-labelledby="tv-signal-log-title">
+        <div className="tv-signal-log__header">
+          <div>
+            <h2 id="tv-signal-log-title">TradingView signal log</h2>
+            <p>Accepted and account-level rejected signals, with the reason shown for rejections.</p>
+          </div>
+          <div className="tv-signal-log__controls">
+            <label htmlFor="tv-signal-account">Account</label>
+            <select id="tv-signal-account" value={accountId} onChange={(event) => { setAccountId(event.target.value); load(event.target.value); }}>
+              {accounts.map((account) => <option key={account.id} value={account.id}>{account.profileName}</option>)}
+            </select>
+            <button className="hmt-secondary-button" disabled={!accountId || signalsLoading} onClick={() => load(accountId)} type="button">
+              <RefreshCw size={15} />{signalsLoading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </div>
+        <p className="tv-signal-log__help">Signals rejected before account routing (for example, an invalid key or malformed payload) may not appear here. Check TradingView’s alert log for delivery status. Historical backtest fills do not send alerts.</p>
+        <div className="overflow-x-auto">
+          <table className="tv-signal-log__table">
+            <thead><tr><th>Received</th><th>Signal ID</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead>
+            <tbody>
+              {signals.slice(0, 50).map((signal) => (
+                <tr key={signal.id}>
+                  <td>{signal.receivedAt}</td><td><code>{signal.externalSignalId}</code></td><td>{signal.side.toUpperCase()}</td>
+                  <td><span className={`tv-signal-log__status tv-signal-log__status--${signal.status}`}>{signal.status}</span></td>
+                  <td className={signal.rejectionCode ? "tv-signal-log__reason" : ""}>{signal.rejectionCode ?? "—"}</td>
+                </tr>
+              ))}
+              {signalsLoading ? <tr><td className="empty-cell" colSpan={5}>Loading signals…</td></tr> : null}
+              {!signalsLoading && signalsError ? <tr><td className="empty-cell" colSpan={5}>Signal log unavailable. Refresh to retry.</td></tr> : null}
+              {!signalsLoading && !signalsError && signals.length === 0 ? <tr><td className="empty-cell" colSpan={5}>No recorded signals for this account.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>;
   }
   return (

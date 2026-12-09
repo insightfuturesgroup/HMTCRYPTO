@@ -6326,6 +6326,47 @@ def install_platform_routes(
                     )
                     accepted.append(str(link.account_id))
                     account_ids_to_wake.append(link.account_id)
+                for rejection in rejected:
+                    rejected_account_id = UUID(rejection["accountId"])
+                    existing = await session.scalar(
+                        select(TradingViewSignal).where(
+                            TradingViewSignal.configuration_id == configuration.id,
+                            TradingViewSignal.account_id == rejected_account_id,
+                            TradingViewSignal.external_signal_id == signal_id,
+                        )
+                    )
+                    if existing is not None:
+                        continue
+                    rejected_link = next(
+                        link for link in links if link.account_id == rejected_account_id
+                    )
+                    session.add(
+                        TradingViewSignal(
+                            id=uuid4(),
+                            strategy_id=None,
+                            configuration_id=configuration.id,
+                            account_id=rejected_link.account_id,
+                            region=rejected_link.region,
+                            environment=rejected_link.environment,
+                            mode=rejected_link.mode,
+                            external_signal_id=signal_id,
+                            side=execution_side,
+                            product_id=None,
+                            symbol=normalized_symbol,
+                            contracts=body.contracts,
+                            order_type="market",
+                            reduce_only=reduce_only,
+                            created_by_user_id=configuration.created_by_user_id,
+                            atr_value=atr_value,
+                            limit_price=None,
+                            payload_sha256=payload_digest,
+                            status="rejected",
+                            rejection_code=rejection["reason"],
+                            intent_id=None,
+                            received_at=now,
+                            processed_at=now,
+                        )
+                    )
                 if not accepted:
                     response_content = {
                         "status": "rejected",
