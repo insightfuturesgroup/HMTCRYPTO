@@ -6072,6 +6072,12 @@ def install_platform_routes(
     async def tradingview_webhook(key: str, body: TradingViewWireBody) -> JSONResponse:
         body = _normalize_tradingview_body(body)
         require_trading_writes_allowed()
+        signal_id = body.signal_id
+        timestamp = body.timestamp
+        if signal_id is None:
+            raise HTTPException(status_code=400, detail="invalid_signal_id")
+        if timestamp is None:
+            raise HTTPException(status_code=400, detail="invalid_signal_timestamp")
         if len(key) < 32 or len(key) > 128 or re.fullmatch(r"[A-Za-z0-9_-]+", key) is None:
             raise HTTPException(status_code=404, detail="webhook_not_found")
         if body.webhook_key is not None and not hmac.compare_digest(body.webhook_key, key):
@@ -6079,9 +6085,9 @@ def install_platform_routes(
         now = datetime.now(UTC)
         try:
             signal_time = (
-                datetime.fromtimestamp(body.timestamp, tz=UTC)
-                if isinstance(body.timestamp, int)
-                else datetime.fromisoformat(body.timestamp.replace("Z", "+00:00"))
+                datetime.fromtimestamp(timestamp, tz=UTC)
+                if isinstance(timestamp, int)
+                else datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
             )
             if signal_time.tzinfo is None:
                 raise ValueError
@@ -6090,7 +6096,7 @@ def install_platform_routes(
             raise HTTPException(status_code=400, detail="invalid_signal_timestamp") from None
         if abs((now - signal_time).total_seconds()) > 60:
             raise HTTPException(status_code=409, detail="stale_signal")
-        if re.fullmatch(r"[A-Za-z0-9_.:-]+", body.signal_id) is None:
+        if re.fullmatch(r"[A-Za-z0-9_.:-]+", signal_id) is None:
             raise HTTPException(status_code=400, detail="invalid_signal_id")
         action = body.action or body.side
         if action is None:
@@ -6126,9 +6132,9 @@ def install_platform_routes(
                     "atr": body.atr,
                     "contracts": body.contracts,
                     "side": execution_side,
-                    "signalId": body.signal_id,
+                    "signalId": signal_id,
                     "symbol": body.symbol,
-                    "timestamp": body.timestamp,
+                    "timestamp": timestamp,
                 },
                 ensure_ascii=True,
                 separators=(",", ":"),
@@ -6277,7 +6283,7 @@ def install_platform_routes(
                         select(TradingViewSignal).where(
                             TradingViewSignal.configuration_id == configuration.id,
                             TradingViewSignal.account_id == link.account_id,
-                            TradingViewSignal.external_signal_id == body.signal_id,
+                            TradingViewSignal.external_signal_id == signal_id,
                         )
                     )
                     if existing is not None:
@@ -6297,7 +6303,7 @@ def install_platform_routes(
                             region=link.region,
                             environment=link.environment,
                             mode=link.mode,
-                            external_signal_id=body.signal_id,
+                            external_signal_id=signal_id,
                             side=execution_side,
                             product_id=resolved_product_id,
                             symbol=resolved_delta_symbol,
@@ -6382,7 +6388,7 @@ def install_platform_routes(
                 existing = await session.scalar(
                     select(TradingViewSignal).where(
                         TradingViewSignal.strategy_id == strategy.id,
-                        TradingViewSignal.external_signal_id == body.signal_id,
+                        TradingViewSignal.external_signal_id == signal_id,
                     )
                 )
                 if existing is not None:
@@ -6399,7 +6405,7 @@ def install_platform_routes(
                             region=strategy.region,
                             environment=strategy.environment,
                             mode=strategy.mode,
-                            external_signal_id=body.signal_id,
+                            external_signal_id=signal_id,
                             side=execution_side,
                             limit_price=body.limit_price,
                             payload_sha256=payload_digest,
