@@ -3290,22 +3290,53 @@ export function TradingViewPage({
   const selected = accounts.find((row) => row.id === accountId);
   const canManage = user.role !== "viewer" && selected?.permission !== "view";
   if (!libraryOnly) {
+    const webhookEndpoint = `${window.location.origin}/api/v1/webhooks/tradingview`;
     const template = shownOnceKey === null ? null : JSON.stringify({
       webhook_key: shownOnceKey,
       signal_id: "{{strategy.order.id}}-{{timenow}}",
       symbol: "{{ticker}}",
-      action: "{{strategy.order.action}}",
+      trade_type: "{{strategy.order.action}}",
       contracts: 1,
       timestamp: "{{timenow}}",
     });
     return <div className="tv-page">
       <div className="tv-page__title"><div><h1>TradingView Integration</h1><p>One secure key can route dynamic Pine signals to every mapped Delta account.</p></div><button className="tv-primary-button" disabled={accounts.length === 0 || user.role === "viewer"} onClick={() => { setEditingConfigurationId(null); setName(""); setShowCreate((value) => !value); }} type="button"><Plus size={18} />{showCreate ? "Close" : "Create Webhook Key"}</button></div>
-      <section className="tv-guide"><div className="tv-guide__title"><Info size={20} /><strong>TradingView setup</strong></div><div className="tv-guide__body"><ol><li>Create a key and select one or more Delta accounts.</li><li>Standard perpetual tickers route automatically. Add an explicit override under Settings → Crypto Contract Settings only for an exceptional ticker.</li><li>{tradingViewPineInstruction}</li><li>{tradingViewAlertInstruction}</li></ol><p>{tradingViewKeySafety}</p><div className="tv-endpoint"><strong>Webhook URL</strong><code>{window.location.origin}/api/v1/webhooks/tradingview</code><button onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/api/v1/webhooks/tradingview`)} type="button"><Copy size={17} /></button></div></div></section>
+      <section className="tv-guide"><div className="tv-guide__title"><Info size={20} /><strong>TradingView setup</strong></div><div className="tv-guide__body"><ol><li>Create a key and select one or more Delta accounts.</li><li>Standard perpetual tickers route automatically. Add an explicit override under Settings → Crypto Contract Settings only for an exceptional ticker.</li><li>{tradingViewPineInstruction}</li><li>{tradingViewAlertInstruction}</li></ol><p>{tradingViewKeySafety}</p><div className="tv-endpoint"><strong>Webhook URL</strong><code>{webhookEndpoint}</code><button aria-label="Copy webhook URL" onClick={() => void navigator.clipboard.writeText(webhookEndpoint)} type="button"><Copy size={17} /></button></div></div></section>
       <section className="tv-create"><button className="hmt-secondary-button" onClick={() => setShowAccounts((value) => !value)} type="button">{showAccounts ? "Hide account setup" : "Add or manage Delta accounts"}</button>{showAccounts ? <AccountsPage user={user} csrf={csrf} onAccountsChanged={setAccounts} /> : <p>Create an account, configure credentials and verify its connection here, then select it in a webhook.</p>}</section>
       {showCreate ? <section className="tv-create"><h2>{editingConfigurationId ? "Edit Webhook Key" : "Create Webhook Key"}</h2><form className="grid gap-3" onSubmit={(event) => void saveDynamicWebhook(event)}><label>Name<input maxLength={128} onChange={(event) => setName(event.target.value)} placeholder="Production Key" required value={name} /></label><fieldset><legend>Delta accounts</legend><div className="hmt-order-accounts__grid">{accounts.map((account) => <label className={`hmt-order-account ${configurationAccountIds.includes(account.id) ? "is-selected" : ""}`} key={account.id}><input checked={configurationAccountIds.includes(account.id)} disabled={account.permission === "view"} onChange={(event) => setConfigurationAccountIds((current) => event.target.checked ? [...new Set([...current, account.id])] : current.filter((id) => id !== account.id))} type="checkbox" /><span><strong>{account.profileName}</strong><small>Delta India · {account.permission}</small></span></label>)}</div></fieldset><button className="tv-primary-button" disabled={busy || configurationAccountIds.length === 0} type="submit">{busy ? "Saving…" : editingConfigurationId ? "Update webhook" : "Create and generate key"}</button></form></section> : null}
       {notice ? <p className="tv-notice" role="status">{notice}</p> : null}
       {template ? <section className="tv-secret"><div><strong>Copy this JSON now</strong><code>{template}</code></div><button onClick={() => void navigator.clipboard.writeText(template)} type="button"><Copy size={17} />Copy JSON</button></section> : null}
-      <div className="tv-cards">{configurations.map((configuration) => <article className="tv-card" key={configuration.id}><div className="tv-card__header"><div><span className="tv-card__key"><KeyRound size={18} /></span><strong>{configuration.name}</strong><span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span><p>{configuration.accountIds.length} mapped account{configuration.accountIds.length === 1 ? "" : "s"}</p></div><div className="tv-card__actions"><button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button><button onClick={() => void rotateDynamicWebhook(configuration)} title="Rotate webhook key" type="button"><RefreshCw size={17} /></button><button onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button></div></div><div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong></div></article>)}</div>
+      <div className="tv-cards">{configurations.map((configuration) => {
+        const mappedAccounts = configuration.accountIds.map((id) => accounts.find((account) => account.id === id) ?? { id, profileName: "Unavailable account" });
+        const payloadTemplate = JSON.stringify({
+          webhook_key: "YOUR_WEBHOOK_KEY",
+          signal_id: "{{strategy.order.id}}-{{timenow}}",
+          symbol: "{{ticker}}",
+          trade_type: "{{strategy.order.action}}",
+          contracts: 1,
+          timestamp: "{{timenow}}",
+        }, null, 2);
+        return <article className="tv-card tv-card--configuration" key={configuration.id}>
+          <div className="tv-card__header">
+            <div>
+              <span className="tv-card__key"><KeyRound size={18} /></span>
+              <strong>{configuration.name}</strong>
+              <span className={`tv-status ${configuration.enabled ? "is-active" : ""}`}>{configuration.enabled ? "Active" : "Paused"}</span>
+              <p>{mappedAccounts.length} mapped account{mappedAccounts.length === 1 ? "" : "s"}</p>
+            </div>
+            <div className="tv-card__actions">
+              <button disabled={user.role === "viewer"} onClick={() => { setEditingConfigurationId(configuration.id); setName(configuration.name); setConfigurationAccountIds(configuration.accountIds); setShownOnceKey(null); setShowCreate(true); }} title="Edit webhook accounts" type="button"><Pencil size={17} /></button>
+              <button disabled={user.role === "viewer"} onClick={() => void rotateDynamicWebhook(configuration)} title="Generate a replacement key and show it once" type="button"><RefreshCw size={17} /></button>
+              <button disabled={user.role === "viewer"} onClick={() => void toggleDynamicWebhook(configuration)} title={configuration.enabled ? "Pause" : "Enable"} type="button">{configuration.enabled ? <Pause size={17} /> : <Play size={17} />}</button>
+            </div>
+          </div>
+          <div className="tv-card__secret"><span>Webhook key</span><strong>{configuration.webhookConfigured ? `Configured · ${configuration.webhookFingerprint}` : "Not generated"}</strong><small>The secret is shown once. If it is lost, generate a replacement key.</small></div>
+          <div className="tv-configuration-details">
+            <section className="tv-mapped-accounts"><h2>Mapped accounts</h2>{mappedAccounts.length ? <ul>{mappedAccounts.map((account) => <li key={account.id}><span>{account.profileName}</span><a href={`/reports/tradingview?account_id=${encodeURIComponent(account.id)}`}>View signals</a></li>)}</ul> : <p>No accounts mapped. Edit this webhook to assign accounts.</p>}</section>
+            <section className="tv-webhook-details"><h2>TradingView webhook</h2><div className="tv-endpoint"><code>{webhookEndpoint}</code><button aria-label={`Copy URL for ${configuration.name}`} onClick={() => void navigator.clipboard.writeText(webhookEndpoint)} type="button"><Copy size={16} /></button></div><pre>{payloadTemplate}</pre><small>Replace YOUR_WEBHOOK_KEY with the key shown at creation, or generate a replacement above.</small></section>
+          </div>
+        </article>;
+      })}</div>
     </div>;
   }
   return (
@@ -4150,10 +4181,13 @@ function ContractSettingsPage({
 }
 
 function TradingViewLogsPage() {
+  const location = useLocation();
   const [rows, setRows] = useState<TradingViewReportRow[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [search, setSearch] = useState("");
-  const [accountFilter, setAccountFilter] = useState("all");
+  const [accountFilter, setAccountFilter] = useState(() =>
+    new URLSearchParams(location.search).get("account_id") ?? "all",
+  );
   const [statusFilter, setStatusFilter] = useState("all");
   const [sideFilter, setSideFilter] = useState("all");
   const [page, setPage] = useState(1);

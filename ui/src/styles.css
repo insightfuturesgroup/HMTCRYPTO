@@ -688,6 +688,16 @@
 .tv-card__secret { display: grid; gap: 6px; border-top: 1px solid var(--hmt-border); background: #f8fafc; padding: 14px 18px; }
 .tv-card__secret span, .tv-card__secret small { color: var(--hmt-muted); font-size: 11px; }
 .tv-card__secret strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.tv-card__secret small { color: var(--hmt-muted); font-size: 11px; }
+.tv-configuration-details { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(360px, 1.2fr); gap: 18px; border-top: 1px solid var(--hmt-border); padding: 16px 18px; }
+.tv-configuration-details h2 { margin: 0 0 10px; color: var(--hmt-text); font-size: 13px; }
+.tv-mapped-accounts ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.tv-mapped-accounts li { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--hmt-border); border-radius: 7px; padding: 9px 11px; color: var(--hmt-text); font-size: 13px; }
+.tv-mapped-accounts a { color: var(--hmt-blue); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tv-mapped-accounts p, .tv-webhook-details small { margin: 0; color: var(--hmt-muted); font-size: 12px; }
+.tv-webhook-details .tv-endpoint { grid-template-columns: minmax(0, 1fr) auto; border: 0; padding: 0; }
+.tv-webhook-details .tv-endpoint code { font-size: 11px; }
+.tv-webhook-details pre { overflow: auto; max-height: 180px; margin: 9px 0 6px; border: 1px solid var(--hmt-border); border-radius: 7px; background: #f8fafc; padding: 10px; color: #27364b; font-size: 11px; }
 .tv-empty { display: flex; align-items: flex-start; gap: 12px; padding: 20px; color: #475467; }
 .tv-empty strong { color: var(--hmt-text); }
 .tv-empty p { margin: 4px 0 0; font-size: 13px; }
@@ -702,6 +712,7 @@
   .tv-endpoint { grid-template-columns: 1fr auto; }
   .tv-endpoint strong { grid-column: 1 / -1; }
   .tv-account-filter label { width: 100%; min-width: 0; }
+  .tv-configuration-details { grid-template-columns: 1fr; }
 }
 
 /* Dashboard bands and panels */
