@@ -441,6 +441,8 @@ class TradingViewStrategyStateBody(_Body):
 
 
 class TradingViewSignalBody(_Body):
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
     webhook_key: str | None = Field(default=None, min_length=32, max_length=128)
     signal_id: str | None = Field(default=None, min_length=1, max_length=128)
     symbol: str | None = Field(default=None, min_length=1, max_length=128)
@@ -6212,8 +6214,11 @@ def install_platform_routes(
                                 )
                             )
                             automatic_products = [row.to_product() for row in catalogue_rows]
+                        automatic_symbol = normalized_symbol
+                        if not automatic_symbol.endswith(".P"):
+                            automatic_symbol = f"{automatic_symbol}.P"
                         resolution = resolve_tradingview_perpetual(
-                            normalized_symbol, automatic_products
+                            automatic_symbol, automatic_products
                         )
                         if resolution.product is None:
                             rejected.append(
