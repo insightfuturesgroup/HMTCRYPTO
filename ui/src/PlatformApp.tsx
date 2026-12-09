@@ -3338,7 +3338,7 @@ export function TradingViewPage({
             </button>
           </div>
         </div>
-        <p className="tv-signal-log__help">Signals rejected before account routing (for example, an invalid key or malformed payload) may not appear here. Check TradingView’s alert log for delivery status. Historical backtest fills do not send alerts.</p>
+        <p className="tv-signal-log__help">Blocked or invalid webhooks (for example, an invalid key or malformed payload) may be rejected before they are recorded. Account-level routing rejections appear here with a reason. Check TradingView’s alert log for delivery status. Historical backtest fills do not send alerts.</p>
         <div className="overflow-x-auto">
           <table className="tv-signal-log__table">
             <thead><tr><th>Received</th><th>Signal ID</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead>
